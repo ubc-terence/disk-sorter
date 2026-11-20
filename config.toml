@@ -1,0 +1,51 @@
+# disk_sorter configuration. Loaded at startup; pass --config to use another file.
+# Any key left out falls back to the default shown here.
+
+[camera]
+index = 0              # 0 is usually the first USB camera; on a MacBook the built-in may take 0
+width = 1280
+height = 720
+fps = 30
+# Try to switch off auto exposure / white balance / focus. A warning is printed for
+# every property the driver refuses (macOS AVFoundation refuses most of them).
+lock_exposure = true
+lock_white_balance = true
+lock_focus = true
+# Optional manual values, in driver units. Leave commented to just disable "auto".
+# exposure = -6
+# wb_temperature = 4500
+# focus = 0
+
+[detection]
+# Disk radius limits in pixels. They depend on camera height: run
+# `python -m disk_sorter --calibrate`, read the suggested values, and paste them here.
+min_r = 20
+max_r = 80
+dp = 1.2               # HoughCircles accumulator resolution (1 = full resolution)
+min_dist = 40          # min distance between circle centres, pixels (~ disk diameter)
+param1 = 100           # Canny high threshold
+param2 = 30            # accumulator threshold: lower finds more circles (and more false ones)
+blur = 5               # median blur kernel, odd
+# Image the circle finder looks at. "gray" finds edges by brightness; it misses a disk
+# as bright as the belt. "chroma" finds edges by colour saturation: best on a grey
+# belt with saturated disks, and less bothered by glare and shadows.
+channel = "gray"
+centre_frac = 0.5      # sample the inner fraction of the radius only (avoids edges and shadows)
+
+[classification]
+classes = ["yellow", "purple", "blue"]   # sent as C1, C2, C3; unknown is C0
+l_weight = 0.5         # lightness changes with glare/exposure more than hue does
+ab_weight = 1.0
+unknown_threshold = 20.0   # nearest-sample distance above this -> "unknown"
+samples_file = "samples.json"
+
+[tracking]
+direction = "down"     # direction disks travel in the image: down, up, left, right
+trigger_line = 0.6     # position of the trigger line as a fraction of the frame along travel
+max_jump_px = 80       # max distance from a track's predicted position to still match it
+max_missed = 5         # frames a track may go undetected before it is dropped
+disk_diameter_mm = 24.3    # real disk size; gives the px/mm scale at any camera height
+
+[serial]
+port = ""              # e.g. "/dev/cu.usbmodem1101"; empty runs without a microcontroller
+baud = 115200

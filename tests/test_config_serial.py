@@ -1,0 +1,50 @@
+from pathlib import Path
+
+import pytest
+
+from disk_sorter.config import Config, load_config
+from disk_sorter.serial_out import SerialOut, format_message
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_repo_config_matches_defaults():
+    # config.toml documents every default; keep the two in step.
+    assert load_config(ROOT / "config.toml") == Config()
+
+
+def test_missing_config_gives_defaults(tmp_path):
+    assert load_config(tmp_path / "nope.toml") == Config()
+
+
+def test_unknown_key_is_an_error(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text("[detection]\nmin_radius = 3\n")
+    with pytest.raises(ValueError, match="min_radius"):
+        load_config(p)
+
+
+def test_partial_config_overrides_only_given_keys(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('[serial]\nport = "/dev/cu.x"\n[detection]\nmin_r = 33\n')
+    cfg = load_config(p)
+    assert (cfg.serial.port, cfg.serial.baud, cfg.detection.min_r) == ("/dev/cu.x", 115200, 33)
+
+
+def test_message_format():
+    assert format_message(2, 48.46) == "C2 48.5\n"
+    assert format_message(0) == "C0\n"
+
+
+def test_serial_degrades_without_port():
+    out = SerialOut("")
+    assert not out.connected
+    assert out.send(1, 50.0) == "C1 50.0\n"
+    assert out.poll() == []
+
+
+def test_serial_degrades_with_bad_port():
+    out = SerialOut("/dev/does-not-exist")
+    assert not out.connected
+    out.send(3)
+    out.close()

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "disk-sorter"
+version = "0.1.0"
+description = "Webcam colour sorter for small coin-like disks"
+requires-python = ">=3.11"
+dependencies = ["opencv-python>=4.8", "numpy>=1.24", "pyserial>=3.5"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
