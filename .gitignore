@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+# taught colour samples and local overrides are per-rig
+samples.json
+config.local.toml
+# PlatformIO
+firmware/.pio/
+firmware/.vscode/
+.DS_Store
