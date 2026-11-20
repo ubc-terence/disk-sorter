@@ -37,8 +37,28 @@ def lock_controls(cap, cfg: CameraConfig):
     return warnings
 
 
+def _backend():
+    return cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
+
+
+def list_cameras(max_index=5):
+    """Grab one frame from each index and save camera_<i>.jpg to tell them apart."""
+    found = []
+    for i in range(max_index):
+        cap = cv2.VideoCapture(i, _backend())
+        ok, frame = cap.read() if cap.isOpened() else (False, None)
+        cap.release()
+        if ok:
+            cv2.imwrite(f"camera_{i}.jpg", frame)
+            print(f"camera {i}: {frame.shape[1]}x{frame.shape[0]} -> camera_{i}.jpg")
+            found.append(i)
+    if not found:
+        print("no cameras could be opened (on macOS, check camera permission for your terminal)")
+    return found
+
+
 def open_camera(cfg: CameraConfig):
-    backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
+    backend = _backend()
     cap = cv2.VideoCapture(cfg.index, backend)
     if not cap.isOpened():
         hint = (" On macOS, allow camera access for your terminal in System Settings >"
