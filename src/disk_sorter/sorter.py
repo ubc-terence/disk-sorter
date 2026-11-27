@@ -167,9 +167,7 @@ class Sorter:
         return events
 
     def _classify(self, tr: Track) -> SortEvent:
-        # The newest sample is from this frame, already past the line.
-        labs = list(tr.labs)
-        lab = np.mean(labs[:-1] if len(labs) > 1 else labs, axis=0)
+        lab = tr.mean_lab
         if self.teach_label:
             self.classifier.teach([lab], self.teach_label)
             return SortEvent(tr, self.teach_label, 0.0, None, True)

@@ -115,12 +115,28 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
         raise ValueError("[tracking] direction angle must be between -360 and 360 degrees")
     if cfg.detection.radius not in ("auto", "manual"):
         raise ValueError("[detection] radius must be auto or manual")
+    pos = cfg.gates.positions_mm
+    if not pos:
+        raise ValueError("[gates] positions_mm must list at least one gate")
+    if any(b <= a for a, b in zip(pos, pos[1:])):
+        raise ValueError(f"[gates] positions_mm must be strictly ascending (gate 1 first), "
+                         f"got {pos}")
+    if pos[0] <= cfg.tracking.classify_mm:
+        raise ValueError(f"[gates] positions_mm: gate 1 at {pos[0]} mm must be downstream "
+                         f"of the classify line ([tracking] classify_mm = "
+                         f"{cfg.tracking.classify_mm})")
+    if cfg.tracking.learn_min > cfg.tracking.learn_window:
+        raise ValueError(f"[tracking] learn_min ({cfg.tracking.learn_min}) must not exceed "
+                         f"learn_window ({cfg.tracking.learn_window})")
     for colour, gate in cfg.gates.routes.items():
         if colour not in cfg.classification.classes:
             raise ValueError(f"[gates] routes: {colour!r} is not in classification.classes")
-        if not 1 <= gate <= len(cfg.gates.positions_mm):
+        if isinstance(gate, bool) or not isinstance(gate, int):
+            raise ValueError(f"[gates] routes: {colour} -> {gate!r} must be a gate number "
+                             f"(1..{len(pos)})")
+        if not 1 <= gate <= len(pos):
             raise ValueError(f"[gates] routes: {colour} -> gate {gate} but only "
-                             f"{len(cfg.gates.positions_mm)} gate position(s) are set")
+                             f"{len(pos)} gate position(s) are set")
     if cfg.detection.channel not in ("gray", "chroma"):
         raise ValueError("[detection] channel must be gray or chroma")
     return cfg

@@ -31,7 +31,7 @@ cd ~/disk-sorter
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
-.venv/bin/pytest            # 78 tests on synthetic images and simulated belts
+.venv/bin/pytest            # 88 tests on synthetic images and simulated belts
 ```
 
 **Camera permission (macOS):** the first run triggers a permission prompt for your terminal app. If it was denied, enable it in **System Settings → Privacy & Security → Camera**, then restart the terminal. Until then, OpenCV prints `not authorized to capture video`.

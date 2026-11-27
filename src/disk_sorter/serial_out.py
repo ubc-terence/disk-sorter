@@ -5,6 +5,7 @@ Protocol (host -> board):
 The host sends it whenever the mask changes and again every heartbeat_s, so the
 board knows the host is alive. If the board hears nothing for 500 ms it closes
 all gates. The board replies with ACK/ERR/ready lines, which poll() returns.
+close() sends G0 first, so the gates close at once on a clean shutdown.
 
 With no port configured, or if the port can't be opened, every call is a no-op
 apart from a console message, so the sorter runs without hardware attached.
@@ -78,8 +79,13 @@ class SerialOut:
         return [l.decode("ascii", "replace").strip() for l in lines if l.strip()]
 
     def close(self):
-        if self.port is not None:
-            try:
-                self.port.close()
-            finally:
-                self.port = None
+        """Send G0 (all gates closed) for a clean shutdown, then close the port."""
+        if self.port is None:
+            return
+        port, self.port = self.port, None
+        try:
+            port.write(format_gates(0).encode("ascii"))
+        except OSError as e:     # already failing (e.g. unplugged): just close
+            print(f"warning: serial: could not send G0 on close ({e})")
+        finally:
+            port.close()

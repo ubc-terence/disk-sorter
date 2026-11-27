@@ -347,3 +347,15 @@ def test_sorter_reports_view_warnings_once_locked(taught, cfg):
     assert sorter.view_warnings == ["warning: gate 2 at 90 mm is outside the view (max 57 mm)"]
     sorter.reset_learning()
     assert sorter.view_warnings == []
+
+
+def test_classification_uses_the_tracks_mean_lab(taught, monkeypatch):
+    from disk_sorter.tracking import Track
+    sorter = make_sorter(taught)
+    purple = taught.labs[taught.labels.index("purple")]
+    yellow = taught.labs[taught.labels.index("yellow")]
+    tr = Track(1)
+    tr.labs.extend([yellow, yellow])
+    monkeypatch.setattr(Track, "mean_lab", property(lambda self: purple))
+    ev = sorter._classify(tr)
+    assert (ev.label, ev.gate, tr.label) == ("purple", 2, "purple")

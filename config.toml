@@ -17,15 +17,17 @@ lock_focus = true
 # focus = 0
 
 [detection]
-# "auto" learns the disk radius from the first detections and accepts radius_tol around it;
-# "manual" uses min_r / max_r below (see `python -m disk_sorter --calibrate`).
+# "auto" searches a wide radius range and learns the disk radius from moving disks; only
+# disks within radius_tol of it are sorted, and learning keeps following the size (so a
+# remount re-learns by itself). "manual" uses min_r / max_r / min_dist below
+# (see `python -m disk_sorter --calibrate`).
 radius = "auto"
-search_min_r = 8       # auto: smallest radius searched while learning, pixels
-radius_tol = 0.25      # auto: accept radii within this fraction of the learned radius
+search_min_r = 8       # auto: smallest radius searched, pixels (up to a quarter of the short side)
+radius_tol = 0.25      # auto: sort only disks within this fraction of the learned radius
 min_r = 20             # manual: smallest disk radius, pixels
 max_r = 80             # manual: largest disk radius, pixels
 dp = 1.2               # HoughCircles accumulator resolution (1 = full resolution)
-min_dist = 40          # min distance between circle centres, pixels (~ disk diameter)
+min_dist = 40          # manual: min distance between circle centres, pixels (~ disk diameter)
 param1 = 100           # Canny high threshold
 param2 = 30            # accumulator threshold: lower finds more circles (and more false ones)
 blur = 5               # median blur kernel, odd
@@ -36,7 +38,7 @@ channel = "gray"
 centre_frac = 0.5      # sample the inner fraction of the radius only (avoids edges and shadows)
 
 [classification]
-classes = ["yellow", "purple", "blue"]   # sent as C1, C2, C3; unknown is C0
+classes = ["yellow", "purple", "blue"]   # routed to gates by [gates] routes; others to the end bin
 l_weight = 0.5         # lightness changes with glare/exposure more than hue does
 ab_weight = 1.0
 unknown_threshold = 20.0   # nearest-sample distance above this -> "unknown"
@@ -44,20 +46,22 @@ samples_file = "samples.json"
 
 [tracking]
 direction = "auto"     # travel direction in the image: auto (learned), down, up, left, right, or degrees
-classify_mm = -30.0    # position along travel, in mm, where a disk is classified
+classify_mm = -30.0    # where a disk is classified: mm from the image centre, positive downstream
 max_jump = 1.5         # max match distance from a track's prediction, in disk diameters
 max_missed_s = 1.0     # seconds a track may go undetected before it is dropped
 speed_window_s = 1.0   # seconds of history used to estimate belt speed
 disk_diameter_mm = 24.65   # real disk size; gives the px/mm scale at any camera height
-learn_window = 15      # auto: number of recent detections used to learn radius/direction
-learn_min = 3          # auto: minimum detections before the learned values are used
+learn_window = 15      # auto: number of recent disks (one contribution each) used to learn radius/direction
+learn_min = 3          # auto: disks that must contribute before the belt locks (<= learn_window)
 
 [gates]
-positions_mm = [40.0, 90.0]            # gate positions along travel, in mm; gate 1 is the first
+# Gate pivots: mm from the image centre, positive downstream; gate 1 first, ascending.
+# The number of gates must equal the firmware's NUM_GATES (2).
+positions_mm = [40.0, 90.0]
 routes = { yellow = 1, purple = 2 }    # colour -> gate number; unlisted colours pass through
 lead_s = 0.15          # seconds before arrival that a gate is told to open
 latency_s = 0.08       # estimated gate actuation delay, seconds
-margin_mm = 5.0        # extra distance around a disk the gate stays open for
+margin_mm = 5.0        # extra opening reach ahead of the disk, mm (the only reach for a stopped disk)
 hold_mm = 5.0          # distance the gate stays open after the disk passes
 heartbeat_s = 0.2      # interval between keep-alive messages to the microcontroller
 

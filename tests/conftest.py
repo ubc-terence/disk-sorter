@@ -34,7 +34,7 @@ def cfg():
     c = Config()
     c.detection.min_r, c.detection.max_r, c.detection.min_dist = 30, 50, 60
     c.detection.radius = "manual"
-    c.tracking.direction = "down"  # the current tracker cannot learn it yet
+    c.tracking.direction = "down"  # pinned with the radius: locked from the first frame
     return c
 
 

@@ -40,6 +40,10 @@ class Track:
 
     @property
     def mean_lab(self):
+        """Mean centre colour over the kept samples: what the disk is classified by.
+
+        The sorter classifies on the frame a disk crosses the classify line, so all but
+        (at most) that newest sample were taken upstream of the line."""
         return np.mean(self.labs, axis=0)
 
     @property

@@ -82,3 +82,54 @@ def test_radius_mode_validated(tmp_path):
 
 def test_disk_diameter_default():
     assert Config().tracking.disk_diameter_mm == 24.65
+
+
+@pytest.mark.parametrize("toml,match", [
+    ("[gates]\nroutes = { yellow = true }\n", "must be a gate number"),
+    ("[gates]\nroutes = { yellow = 1.0 }\n", "must be a gate number"),
+    ("[gates]\npositions_mm = []\n", "at least one gate"),
+    ("[gates]\npositions_mm = [90.0, 40.0]\nroutes = {}\n", "strictly ascending"),
+    ("[gates]\npositions_mm = [40.0, 40.0]\nroutes = {}\n", "strictly ascending"),
+    ("[tracking]\nclassify_mm = 50.0\n", "downstream of the classify line"),
+    ("[tracking]\nlearn_min = 16\n", "learn_min"),
+])
+def test_gate_and_learning_settings_validated(tmp_path, toml, match):
+    p = tmp_path / "c.toml"
+    p.write_text(toml)
+    with pytest.raises(ValueError, match=match):
+        load_config(p)
+
+
+def test_close_sends_all_closed_first():
+    class Port:
+        def __init__(self):
+            self.written, self.closed = [], False
+
+        def write(self, data):
+            self.written.append(data)
+
+        def close(self):
+            self.closed = True
+
+    out = SerialOut("")
+    out.port = port = Port()
+    out.set_gates(1, 0.0)
+    out.close()
+    assert port.written == [b"G1\n", b"G0\n"] and port.closed and not out.connected
+    out.close()                                    # already closed: no-op
+
+
+def test_close_survives_a_failing_write():
+    class Port:
+        closed = False
+
+        def write(self, data):
+            raise OSError("unplugged")
+
+        def close(self):
+            self.closed = True
+
+    out = SerialOut("")
+    out.port = port = Port()
+    out.close()
+    assert port.closed and not out.connected
