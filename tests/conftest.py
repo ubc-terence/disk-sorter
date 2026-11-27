@@ -33,5 +33,6 @@ def make_frame(disks, size=SIZE, r=R, gain=1.0, noise=4, seed=0):
 def cfg():
     c = Config()
     c.detection.min_r, c.detection.max_r, c.detection.min_dist = 30, 50, 60
+    c.detection.radius = "manual"
     c.tracking.direction = "down"  # the current tracker cannot learn it yet
     return c

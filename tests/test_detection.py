@@ -53,3 +53,20 @@ def test_detect_returns_lab_per_disk(cfg):
     assert len(out) == 1
     x, y, r, lab = out[0]
     assert lab[2] > 40      # yellow has strongly positive b*
+
+
+def test_auto_finds_any_size(cfg):
+    cfg.detection.radius = "auto"
+    for rad in (25, 40, 60):
+        found = detect_circles(make_frame([(320, 240, "yellow")], r=rad), cfg.detection)
+        assert len(found) == 1
+        assert abs(found[0][2] - rad) <= 4
+
+
+def test_auto_filters_to_learned_radius(cfg):
+    cfg.detection.radius = "auto"
+    frame = make_frame([(150, 240, "yellow")], r=25)
+    cv2.circle(frame, (450, 240), 40, (200, 100, 20), -1, cv2.LINE_AA)
+    assert len(detect_circles(frame, cfg.detection)) == 2
+    (x, y, r), = detect_circles(frame, cfg.detection, learned_r=40)
+    assert abs(x - 450) <= 3 and abs(r - 40) <= 4
