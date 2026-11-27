@@ -1,25 +1,28 @@
 # disk-sorter
 
-A webcam colour sorter for 24.3 mm coin-like disks travelling down a conveyor.
-A Mac runs the vision. An ESP32-C3 Super Mini drives two servo gates.
+A webcam colour sorter for 24.65 mm coin-like disks (6.3 mm tall) travelling down a conveyor.
+A Mac runs the vision and decides when each gate opens. An ESP32-C3 Super Mini drives two servo gates.
 
 ```
- belt direction ─────────────────────────────────────────────────▶
-   camera view          trigger      gate 1 (yellow)   gate 2 (purple)   end bin
- ┌──────────────┐        line            ╲                 ╲            (blue + unknown)
- │  ○   ○    ○  │──────── │ ─────────────── ╲ ──────────────── ╲ ───────────▶
- └──────────────┘         │◀── 150 mm ─────▶│                  │
-                          │◀── 250 mm ──────────────────────────▶│
+ belt direction ──────────────────────────────────────────────▶
+ ┌──────────────────────────────────────────────┐
+ │  ○   ○    ○ ─ classify line ─ gate 1 ─ gate 2 │ ──▶ end bin
+ └──────────────────────────────────────────────┘     (blue + unknown)
+   camera view: it covers the classify line and BOTH gates
 ```
+
+The camera must see the classify line and both gate pivots. The host works out where each disk is in millimetres, so the camera height, tilt and mounting angle don't need to be exact.
 
 How it works:
 
-1. **Detect.** `HoughCircles` finds each disk in the frame.
-2. **Sample.** The mean **Lab** colour of the disk's **centre** (the inner 50% of its radius) is taken, which avoids the rim, shadows and edge glare.
-3. **Track.** A centroid tracker follows each disk between frames and averages its colour.
-4. **Classify.** When a disk's centre crosses the **trigger line**, its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk triggers once.
-5. **Measure speed.** The tracker measures the disk's speed in mm/s. The known 24.3 mm diameter gives the px/mm scale, so this works at any camera height and any belt speed.
-6. **Send.** The host sends `C<class> <speed>` to the ESP32. The ESP32 knows how far each gate is from the trigger line, so it computes when the disk will arrive and opens the right gate at that moment.
+1. **Detect.** `HoughCircles` finds each disk in the frame. While the belt is unlocked, it searches a wide radius range.
+2. **Learn scale and direction.** From the first moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. After that the search narrows to the learned radius.
+3. **Track.** A centroid tracker follows each disk between frames and averages the **Lab** colour of its **centre** (the inner 50% of its radius), which avoids the rim, shadows and edge glare. Speed is measured over a time window.
+4. **Classify.** When a disk crosses the **classify line** (`classify_mm`, default 30 mm before the image centre), its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk is classified once.
+5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
+6. **Send.** The host sends `G<mask>` to the ESP32 whenever the mask changes, and again every 0.2 s as a heartbeat. The board only moves the servos.
+
+**Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera).
 
 ## Setup
 
@@ -28,7 +31,7 @@ cd ~/disk-sorter
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
-.venv/bin/pytest            # 28 tests on synthetic images
+.venv/bin/pytest            # 68 tests on synthetic images and simulated belts
 ```
 
 **Camera permission (macOS):** the first run triggers a permission prompt for your terminal app. If it was denied, enable it in **System Settings → Privacy & Security → Camera**, then restart the terminal. Until then, OpenCV prints `not authorized to capture video`.
@@ -57,43 +60,39 @@ Put the EMEET's number in `config.toml` → `[camera] index`, or pass `--camera 
 
 ## Firmware
 
-All the physical settings are in `firmware/include/config.h`:
+The firmware has no timing to tune. `firmware/include/config.h` holds only:
 
-- servo pins and angles
-- which class goes to which gate
-- the distance from the trigger line to each gate
-- latency and lead times
+- servo pins, rest and divert angles, and pulse widths
+- the watchdog timeout (`WATCHDOG_MS`, 500 ms)
 
-The default routing is yellow → gate 1, purple → gate 2, and blue → end bin. **Unknown disks also go to the end bin**, because 2 gates plus a pass-through gives only 3 bins. To keep the unknowns separate you'd need a third gate, or you can re-run the end bin.
+Gate positions and timing live on the host, in `config.toml` → `[gates]`.
+
+The default routing is yellow → gate 1, purple → gate 2, and blue → end bin. **Unknown disks also go to the end bin**, because 2 gates plus a pass-through gives only 3 bins. To keep the unknowns separate you'd need a third gate, or you can re-run the end bin. Change the routing in `config.toml` → `[gates] routes`.
 
 ```sh
 cd firmware
-pio test -e native                      # 8 unit tests of the parser and gate timing, on the Mac
+pio test -e native                      # 4 unit tests of the parser and watchdog, on the Mac
 pio run -t upload                       # build and flash (add --upload-port /dev/cu.usbmodemXXXX)
-pio device monitor                      # then type: ?   PING   T1   T2   C1 50
+pio device monitor                      # then type: ?   PING   T1   T2   G1   G3   G0
 ```
 
 If the upload can't find the board, hold **BOOT**, tap **RESET**, release BOOT, and upload again.
 
 `T1` and `T2` swing a gate for one second. Use them to set `REST_ANGLE`/`DIVERT_ANGLE` before connecting the gate arms.
 
-### Serial protocol (115200 baud, one line per disk)
+### Serial protocol (115200 baud)
 
-| Host → board  | Meaning                                                                 |
-|---------------|-------------------------------------------------------------------------|
-| `C2 48.5`     | class 2 (purple) crossed the trigger line now; belt speed 48.5 mm/s     |
-| `C2`          | the same, but speed unknown: the board uses `DEFAULT_TRAVEL_MS`         |
-| `C0 …`        | unknown colour: pass-through                                            |
+| Host → board  | Meaning                                                                   |
+|---------------|---------------------------------------------------------------------------|
+| `G3`          | desired gate state: bit g-1 set = gate g open. `G3` opens gates 1 and 2   |
+| `G0`          | all gates closed                                                          |
+| `PING`        | board replies `PONG`                                                      |
+| `T1`, `T2`    | swing that gate for 1 s (wiring check; ignores the mask and watchdog)     |
+| `?`           | board prints its pins, angles and watchdog                                |
 
-Class numbers follow `classes` in `config.toml` (1 = yellow, 2 = purple, 3 = blue). The board replies `ACK …` or `ERR …`, and the host prints those as `board: …`.
+The host sends `G<mask>` whenever the mask changes and every `heartbeat_s` (0.2 s). The board replies `ACK G<mask>` only when the mask changes, `ERR …` for a bad command, and prints `disk sorter gate controller ready` at boot. The host prints these as `board: …`.
 
-**Gate timing:**
-
-- travel time = `GATE_DISTANCE_MM / speed − LATENCY_MS`
-- the gate opens `LEAD_MS` before the disk's leading edge arrives
-- it closes `HOLD_MS` after the trailing edge has passed
-
-If two disks for the same gate overlap in time, the gate simply stays open for both.
+**Watchdog:** if no `G` line arrives for 500 ms, the board closes all gates and prints `watchdog: gates closed`. A crashed or unplugged host can't leave a gate stuck open.
 
 ## Running
 
@@ -111,7 +110,7 @@ Set `[serial] port` in `config.toml` to the board's port. Run `ls /dev/cu.usbmod
 | t     | cycle *teach-on-crossing* (off → yellow → purple → blue → off)                      |
 | u / c | undo the last teach / clear all samples                                             |
 | k     | toggle the calibration overlay                                                      |
-| w     | in calibration, toggle a wide radius search                                         |
+| r     | reset the learned belt scale and direction (restarts learning)                      |
 | p     | print the colour separation report                                                  |
 | q     | quit                                                                                |
 
@@ -119,19 +118,18 @@ Samples are saved to `samples.json` after every change and loaded at startup.
 
 ## Calibrating
 
-Redo this whenever you change the camera height, the lighting or the belt.
+Redo step 4 whenever you move a gate. Steps 1 to 3 only need a re-check after you change the camera or the lighting, because scale and direction are learned again by themselves.
 
 1. **Fix the lighting first.** OpenCV on macOS can't lock exposure, white balance or focus on most webcams. The sorter tries anyway and prints a `warning: camera: could not set …` line for each control the driver refuses. Expect to see these, so stable lighting does the job instead: use diffuse LED light, shade the area from windows, and avoid overhead point lights that reflect off the disks. If your camera exposes UVC controls, a macOS UVC control app (for example the open-source *CameraController*) may be able to lock them. Set them before starting the sorter.
-2. **Point the camera** straight down so the disks look round, not oval. Set `[tracking] direction` to the way disks move across the *image* (`down`, `up`, `left` or `right`).
-3. **Run `--calibrate`** and put a few disks in view.
-   - If no circles are drawn, press **w** for the wide radius search.
-   - The status lines show the median radius, the px/mm scale and a suggestion such as `suggest min_r=27 max_r=41`. Copy these into `[detection]`.
-   - Set `min_dist` to about the disk diameter in pixels (2 × radius).
-4. **Mark the trigger line.** Note where the yellow trigger line falls on the physical belt. Measure from there to each gate's pivot and put the distances in `GATE_DISTANCE_MM` in `firmware/include/config.h`.
-5. **Check the speed readout.** Run the belt: each tracked disk shows `#id NN mm/s`. Time a disk with a ruler and stopwatch to confirm the reading.
+2. **Point the camera** roughly straight down so the disks look round, not oval. Make sure the classify line and **both gates are inside the frame**. The belt direction can be anything: it is learned.
+3. **Run `--calibrate`** and run some disks past. The overlay shows `LEARNING n/3`, then `locked r=… px/mm dir …°`. Check that the px/mm and direction look right.
+   - If the learning picks the wrong radius or direction, pin them. For the radius, set `[detection] radius = "manual"` with `min_r` and `max_r`; the overlay's `suggest min_r=… max_r=…` line gives values. Set `min_dist` to about the disk diameter in pixels (2 × radius). For the direction, set `[tracking] direction` to `"down"`, `"up"`, `"left"`, `"right"` or an angle in degrees.
+4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A small shift from remounting the camera is tolerated.
+5. **Check the speed.** Run the belt: each tracked disk shows `#id NN mm/s`. Time a disk with a ruler and stopwatch to confirm the reading.
 6. **Tune the timing on the real rig.**
-   - If disks hit the gate's arm, it opened too late: increase `LEAD_MS` or `LATENCY_MS`.
+   - If disks hit the gate's arm, it opened too late: increase `lead_s` or `latency_s`.
    - If disks slip past before the gate opens, decrease them.
+   - `margin_mm` and `hold_mm` set how much extra room the gate leaves before and after the disk.
 
 ## Teaching colours
 
@@ -161,23 +159,29 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 - Rising `unknown` counts are the first sign of drift.
 
 **Missed circles**
-- The radius limits are wrong for the current camera height. Use `--calibrate` and **w**.
+- The learned radius may be wrong. Press **r** to relearn, or pin it with `[detection] radius = "manual"` and the `min_r`/`max_r` that `--calibrate` suggests.
 - Low contrast: on a grey belt, a disk with similar *brightness* to the belt has no edge in grayscale. Set `[detection] channel = "chroma"` to find disks by colour saturation instead, which suits saturated disks on a grey belt.
 - Lower `param2` (for example to 22) to find more circles; raise it if circles appear where there are no disks.
 - Motion blur on a fast belt smears the edges. Add more light (the camera then uses a shorter exposure), or lower the resolution for a higher frame rate.
 - Two touching disks can merge into one circle or into none. Space the disks out at the feeder.
 
 **A disk is sorted twice, or not at all**
-- Each track fires once. If a disk jumps further than `max_jump_px` between frames, it starts a new track. Raise `max_jump_px`, or improve the frame rate. The tracker predicts each disk's next position from its speed, so steady motion is followed well.
-- A disk first seen *past* the trigger line is never sent. Keep the line well inside the frame, at about 0.5 to 0.7.
+- Each track is classified once. If a disk is lost for longer than `max_missed_s`, or jumps further than `max_jump` (in disk diameters) from where it was predicted, it starts a new track. Raise `max_jump`, or improve the frame rate.
+- A disk first seen *past* the classify line is never classified, so it goes to the end bin. Keep the line well inside the frame.
+- The first ~3 disks after launch are for learning and go to the end bin. This is expected: wait for `locked`.
 
-**Disks reach the wrong bin**
-- Check the board's `ACK` lines: `open in N ms` should match the travel time you observe.
-- `(default timing)` means no speed was measured, which happens when a disk was seen for too few frames. Move the trigger line further into the frame.
+**Disks reach the wrong bin, or a gate hits the disk**
+- Check `[gates] positions_mm`. Hold a disk at each gate pivot and read `s=NN mm` again. Gates must be inside the camera frame.
+- If the gate swings too late or too early, tune `lead_s`, `latency_s`, `margin_mm` and `hold_mm`.
+- The `gates:` status line shows which gates the host wants open. Compare it with what the servos do.
+
+**`conflict at gate N` in the console**
+- Two disks are near gate N at once, and one of them wants that gate and the other doesn't, so one disk is misrouted. Space the disks out at the feeder, or slow the belt.
 
 **Serial**
 - `could not open /dev/cu.usbmodem…`: the port name changes between USB sockets. Check `ls /dev/cu.usbmodem*`, and close `pio device monitor`, since only one program can hold the port at a time.
-- The C3 resets when the port opens: the host keeps DTR and RTS low to avoid this. If it still happens, the firmware just prints `ready` and carries on.
+- The C3 resets when the port opens: the host keeps DTR and RTS low to avoid this. If it still happens, the firmware just prints `disk sorter gate controller ready` and carries on.
+- `watchdog: gates closed` means the board stopped hearing the host for 500 ms. If it appears while the sorter is running, check the cable and that the host isn't stalling.
 - No serial output at all: the firmware must be built with `ARDUINO_USB_CDC_ON_BOOT=1`, which `platformio.ini` sets.
 
 ## Layout
@@ -187,12 +191,14 @@ config.toml                 tunables, loaded at startup (--config to use another
 src/disk_sorter/
   __main__.py               python -m disk_sorter entry point
   app.py                    preview window, keys, calibration overlay
-  sorter.py                 per-frame pipeline: detect → track → classify → send
+  sorter.py                 per-frame pipeline: detect → track → classify → open gates
+  calibration.py            learns disk radius, px/mm scale and belt direction
+  gates.py                  which gates should be open, from disk positions
   camera.py                 capture and exposure / white balance / focus locking
   detection.py              HoughCircles + centre Lab sampling
   classification.py         nearest-neighbour classifier, unknown threshold, samples.json
-  tracking.py               centroid tracker, line crossing, mm/s speed
-  serial_out.py             line protocol, degrades gracefully without a port
+  tracking.py               centroid tracker, time-window velocity
+  serial_out.py             G<mask> protocol and heartbeat, degrades gracefully without a port
 tests/                      pytest, synthetic coloured disks on grey
 firmware/                   PlatformIO project for the ESP32-C3 Super Mini
 ```
