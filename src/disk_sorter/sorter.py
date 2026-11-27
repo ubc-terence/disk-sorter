@@ -13,7 +13,7 @@ import numpy as np
 from .calibration import BeltCalibration, BeltFrame
 from .classification import UNKNOWN, Classifier
 from .config import Config
-from .detection import detect
+from .detection import detect, in_radius_band
 from .gates import DiskState, gate_mask
 from .serial_out import SerialOut
 from .tracking import CentroidTracker, Track
@@ -50,6 +50,16 @@ class Sorter:
         self.belt = None
         self.mask, self.conflicts = 0, []
 
+    def in_band(self, tr: Track) -> bool:
+        """True if the track is the learned disk size (always, until learned or if manual).
+
+        Only in-band tracks are classified and drive the gates; every moving track still
+        feeds learning, so a remount to a new height re-converges by itself."""
+        cal, dcfg = self.calibration, self.cfg.detection
+        if dcfg.radius != "auto" or not cal.locked:
+            return True
+        return in_radius_band(tr.radius, cal.radius_px, dcfg)
+
     def gate_of(self, label: str | None) -> int | None:
         return self.cfg.gates.routes.get(label) if label else None
 
@@ -57,24 +67,31 @@ class Sorter:
         """Handle one frame captured at time t (seconds). Returns SortEvents."""
         tc, gc = self.cfg.tracking, self.cfg.gates
         cal = self.calibration
+        # Always search wide (only min_dist follows the learned radius): filtering here
+        # to the learned size would hide a remounted camera's disks from learning forever.
         self.detections = detect(frame, self.cfg.detection,
-                                 cal.radius_px if cal.locked else None)
+                                 cal.radius_px if cal.locked else None, filter_radius=False)
         scale = cal.radius_px or (float(np.median([d[2] for d in self.detections]))
                                   if self.detections else DEFAULT_R_PX)
-        known = {id(tr) for tr in self.tracker.tracks}
+        # Keyed on the track's own id: id(track) is reused once an expired Track is freed.
+        known = {tr.id for tr in self.tracker.tracks}
         seen = self.tracker.update(self.detections, t, tc.max_jump * 2 * scale)
         for tr in seen:
-            if id(tr) not in known:
+            if tr.id not in known:
                 tr.seen_locked = cal.locked
         live = [tr for tr in seen if not tr.done]
 
-        # Learn scale and direction from disks upstream of the first gate.
+        # Learn scale and direction from disks upstream of the first gate. The frame is
+        # taken before this frame's contributions on purpose: the upstream test uses the
+        # calibration as it stood, so contributions in this frame can't vet each other
+        # (before lock every moving disk counts). A track outside the learned size band
+        # counts wherever it is, because its s, measured with the old scale, is wrong.
         belt = cal.frame(frame.shape)
         learn_before = gc.positions_mm[0] - tc.disk_diameter_mm
         for tr in live:
             if tr.contributed or np.hypot(*tr.displacement) < 2 * tr.radius:
                 continue
-            if belt is None or belt.s_mm(*tr.pos) < learn_before:
+            if belt is None or not self.in_band(tr) or belt.s_mm(*tr.pos) < learn_before:
                 cal.add(tr.radius, tr.displacement)
                 tr.contributed = True
         self.belt = belt = cal.frame(frame.shape)
@@ -86,13 +103,15 @@ class Sorter:
                 s = belt.s_mm(*tr.pos)
                 if not tr.classified and s >= tc.classify_mm:
                     tr.classified = True
-                    if tr.seen_locked and belt.s_mm(*tr.first[1:]) < tc.classify_mm:
+                    if (tr.seen_locked and self.in_band(tr)
+                            and belt.s_mm(*tr.first[1:]) < tc.classify_mm):
                         events.append(self._classify(tr))
                 if s - r_mm > gc.positions_mm[-1] + gc.hold_mm:
                     tr.done = True
             disks = []
             for tr in self.tracker.tracks:
-                if not tr.classified or tr.done or t - tr.last_seen > tc.max_missed_s:
+                if (not tr.classified or tr.done or t - tr.last_seen > tc.max_missed_s
+                        or not self.in_band(tr)):
                     continue
                 v = tr.velocity()
                 v_mm_s = 0.0 if v is None else float(np.dot(v, belt.u)) / belt.px_per_mm

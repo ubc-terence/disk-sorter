@@ -14,11 +14,18 @@ def edge_image(bgr, channel="gray"):
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
 
 
-def detect_circles(bgr, cfg: DetectionConfig, learned_r=None):
+def in_radius_band(r, learned_r, cfg: DetectionConfig):
+    """True if radius r is within learned_r * (1 +/- radius_tol)."""
+    return learned_r * (1 - cfg.radius_tol) <= r <= learned_r * (1 + cfg.radius_tol)
+
+
+def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
     """Return a list of (x, y, r) integer circles.
 
-    radius="manual" searches min_r..max_r. "auto" searches search_min_r..min(h, w)//4 and,
-    once learned_r is known, keeps only circles within learned_r * (1 +/- radius_tol).
+    radius="manual" searches min_r..max_r. "auto" always searches the wide range
+    search_min_r..min(h, w)//4; once learned_r is known, min_dist becomes 1.5 * learned_r
+    and (unless filter_radius is False) only circles within learned_r * (1 +/- radius_tol)
+    are kept.
     """
     gray = cv2.medianBlur(edge_image(bgr, cfg.channel), cfg.blur)
     if cfg.radius == "auto":
@@ -32,9 +39,8 @@ def detect_circles(bgr, cfg: DetectionConfig, learned_r=None):
     if circles is None:
         return []
     found = [(int(x), int(y), int(r)) for x, y, r in np.round(circles[0]).astype(int)]
-    if cfg.radius == "auto" and learned_r:
-        lo, hi = learned_r * (1 - cfg.radius_tol), learned_r * (1 + cfg.radius_tol)
-        found = [c for c in found if lo <= c[2] <= hi]
+    if cfg.radius == "auto" and learned_r and filter_radius:
+        found = [c for c in found if in_radius_band(c[2], learned_r, cfg)]
     return found
 
 
@@ -55,8 +61,8 @@ def centre_lab(lab_img, x, y, r, centre_frac=0.5):
     return np.array([L * 100 / 255, a - 128, b - 128])
 
 
-def detect(bgr, cfg: DetectionConfig, learned_r=None):
+def detect(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
     """Return [(x, y, r, lab)] for every disk in the frame."""
     lab_img = to_lab(bgr)
     return [(x, y, r, centre_lab(lab_img, x, y, r, cfg.centre_frac))
-            for x, y, r in detect_circles(bgr, cfg, learned_r)]
+            for x, y, r in detect_circles(bgr, cfg, learned_r, filter_radius)]

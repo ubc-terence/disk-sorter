@@ -228,3 +228,40 @@ def test_teach_on_crossing(taught):
     (ev,) = events_of(log)
     assert ev.taught and ev.gate is None and ev.track.label is None
     assert all(mask == 0 for mask, *_ in log)
+
+
+def test_new_track_after_expiry_is_seen_locked(taught, cfg):
+    # CPython reuses a freed Track's address for the next one, so "is this track new?"
+    # must not be keyed on id(track).
+    sorter = Sorter(cfg, taught, FakeOut())
+    assert sorter.calibration.locked              # radius and direction are pinned
+    for k in range(20):
+        t = 10.0 * k
+        sorter.process(make_frame([(320, 100, "yellow")]), t)
+        # The first track expires on the same frame that a new disk appears.
+        sorter.process(make_frame([(200, 300, "purple")]), t + 2 * cfg.tracking.max_missed_s)
+        (tr,) = sorter.tracker.tracks
+        assert tr.seen_locked, f"round {k}: new track #{tr.id} not marked seen_locked"
+        sorter.reset_learning()
+
+
+def test_remount_to_a_new_height_relearns_the_scale(taught):
+    # Lock at r = 30 px, then the camera is lowered: disks now look 50% bigger, outside
+    # the learned radius band. Learning must follow them, and they must sort again.
+    sorter = make_sorter(taught)
+    r, angle = 30, 90
+    disks = lineup(["blue"] * 5, r)
+    log = run(sorter, disks, angle, r, ppf(r), frames_until(disks, angle, r, ppf(r), 120))
+    assert sorter.calibration.radius_px == pytest.approx(r, abs=2)
+    t0 = len(log) / FPS
+    r2 = 45
+    relearn = lineup(["blue"] * 8, r2)
+    log = run(sorter, relearn, angle, r2, ppf(r2, 40.0),
+              frames_until(relearn, angle, r2, ppf(r2, 40.0), 120), t0=t0)
+    assert sorter.calibration.radius_px == pytest.approx(r2, abs=2)
+    assert sorter.calibration.angle_deg == pytest.approx(angle, abs=5)
+    t0 += len(log) / FPS
+    disks = lineup(["yellow", "purple", "blue", "yellow"], r2)
+    log = run(sorter, disks, angle, r2, ppf(r2),
+              frames_until(disks, angle, r2, ppf(r2), GATES[-1] + 25), t0=t0)
+    check_routing(log, disks, routed=range(len(disks)))

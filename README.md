@@ -15,8 +15,8 @@ The camera must see the classify line and both gate pivots. The host works out w
 
 How it works:
 
-1. **Detect.** `HoughCircles` finds each disk in the frame. While the belt is unlocked, it searches a wide radius range.
-2. **Learn scale and direction.** From the first moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. After that the search narrows to the learned radius.
+1. **Detect.** `HoughCircles` finds each disk in the frame. The search always covers a wide radius range, so disks are still seen after the camera moves.
+2. **Learn scale and direction.** From moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. Once locked, only disks within 25% of the learned radius (`radius_tol`) are sorted; every moving disk keeps feeding the learning, so after a remount to a new height the scale re-learns by itself within about 8 disks. Press **r** to force it.
 3. **Track.** A centroid tracker follows each disk between frames and averages the **Lab** colour of its **centre** (the inner 50% of its radius), which avoids the rim, shadows and edge glare. Speed is measured over a time window.
 4. **Classify.** When a disk crosses the **classify line** (`classify_mm`, default 30 mm before the image centre), its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk is classified once.
 5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
