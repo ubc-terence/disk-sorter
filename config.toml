@@ -17,10 +17,13 @@ lock_focus = true
 # focus = 0
 
 [detection]
-# Disk radius limits in pixels. They depend on camera height: run
-# `python -m disk_sorter --calibrate`, read the suggested values, and paste them here.
-min_r = 20
-max_r = 80
+# "auto" learns the disk radius from the first detections and accepts radius_tol around it;
+# "manual" uses min_r / max_r below (see `python -m disk_sorter --calibrate`).
+radius = "auto"
+search_min_r = 8       # auto: smallest radius searched while learning, pixels
+radius_tol = 0.25      # auto: accept radii within this fraction of the learned radius
+min_r = 20             # manual: smallest disk radius, pixels
+max_r = 80             # manual: largest disk radius, pixels
 dp = 1.2               # HoughCircles accumulator resolution (1 = full resolution)
 min_dist = 40          # min distance between circle centres, pixels (~ disk diameter)
 param1 = 100           # Canny high threshold
@@ -40,11 +43,27 @@ unknown_threshold = 20.0   # nearest-sample distance above this -> "unknown"
 samples_file = "samples.json"
 
 [tracking]
-direction = "down"     # direction disks travel in the image: down, up, left, right
+direction = "auto"     # travel direction in the image: auto (learned), down, up, left, right, or degrees
+classify_mm = -30.0    # position along travel, in mm, where a disk is classified
+max_jump = 1.5         # max match distance from a track's prediction, in disk diameters
+max_missed_s = 1.0     # seconds a track may go undetected before it is dropped
+speed_window_s = 1.0   # seconds of history used to estimate belt speed
+disk_diameter_mm = 24.65   # real disk size; gives the px/mm scale at any camera height
+learn_window = 15      # auto: number of recent detections used to learn radius/direction
+learn_min = 3          # auto: minimum detections before the learned values are used
+# Old trigger-line settings; still used by the current tracker, to be removed.
 trigger_line = 0.6     # position of the trigger line as a fraction of the frame along travel
 max_jump_px = 80       # max distance from a track's predicted position to still match it
 max_missed = 5         # frames a track may go undetected before it is dropped
-disk_diameter_mm = 24.3    # real disk size; gives the px/mm scale at any camera height
+
+[gates]
+positions_mm = [40.0, 90.0]            # gate positions along travel, in mm; gate 1 is the first
+routes = { yellow = 1, purple = 2 }    # colour -> gate number; unlisted colours pass through
+lead_s = 0.15          # seconds before arrival that a gate is told to open
+latency_s = 0.08       # estimated gate actuation delay, seconds
+margin_mm = 5.0        # extra distance around a disk the gate stays open for
+hold_mm = 5.0          # distance the gate stays open after the disk passes
+heartbeat_s = 0.2      # interval between keep-alive messages to the microcontroller
 
 [serial]
 port = ""              # e.g. "/dev/cu.usbmodem1101"; empty runs without a microcontroller

@@ -48,3 +48,29 @@ def test_serial_degrades_with_bad_port():
     assert not out.connected
     out.send(3)
     out.close()
+
+
+def test_direction_accepts_names_and_degrees(tmp_path):
+    for v, ok in [('"auto"', True), ('"left"', True), ("30", True), ("-90.5", True),
+                  ('"sideways"', False), ("400", False)]:
+        p = tmp_path / "c.toml"; p.write_text(f"[tracking]\ndirection = {v}\n")
+        if ok: load_config(p)
+        else:
+            with pytest.raises(ValueError, match="direction"): load_config(p)
+
+
+def test_routes_validated(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text("[gates]\nroutes = { yellow = 3 }\n")
+    with pytest.raises(ValueError, match="gate 3"): load_config(p)
+    p.write_text("[gates]\nroutes = { green = 1 }\n")
+    with pytest.raises(ValueError, match="green"): load_config(p)
+
+
+def test_radius_mode_validated(tmp_path):
+    p = tmp_path / "c.toml"; p.write_text('[detection]\nradius = "big"\n')
+    with pytest.raises(ValueError, match="radius"): load_config(p)
+
+
+def test_disk_diameter_default():
+    assert Config().tracking.disk_diameter_mm == 24.65

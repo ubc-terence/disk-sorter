@@ -20,6 +20,9 @@ class CameraConfig:
 
 @dataclass
 class DetectionConfig:
+    radius: str = "auto"
+    search_min_r: int = 8
+    radius_tol: float = 0.25
     min_r: int = 20
     max_r: int = 80
     dp: float = 1.2
@@ -42,11 +45,29 @@ class ClassificationConfig:
 
 @dataclass
 class TrackingConfig:
-    direction: str = "down"
+    direction: str | float = "auto"
+    classify_mm: float = -30.0
+    max_jump: float = 1.5
+    max_missed_s: float = 1.0
+    speed_window_s: float = 1.0
+    disk_diameter_mm: float = 24.65
+    learn_window: int = 15
+    learn_min: int = 3
+    # Kept until the tracker/sorter stop using them.
     trigger_line: float = 0.6
     max_jump_px: float = 80
     max_missed: int = 5
-    disk_diameter_mm: float = 24.3
+
+
+@dataclass
+class GatesConfig:
+    positions_mm: list[float] = field(default_factory=lambda: [40.0, 90.0])
+    routes: dict[str, int] = field(default_factory=lambda: {"yellow": 1, "purple": 2})
+    lead_s: float = 0.15
+    latency_s: float = 0.08
+    margin_mm: float = 5.0
+    hold_mm: float = 5.0
+    heartbeat_s: float = 0.2
 
 
 @dataclass
@@ -61,6 +82,7 @@ class Config:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     classification: ClassificationConfig = field(default_factory=ClassificationConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
+    gates: GatesConfig = field(default_factory=GatesConfig)
     serial: SerialConfig = field(default_factory=SerialConfig)
 
 
@@ -88,8 +110,21 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
         raise ValueError(f"{path}: unknown section(s): {', '.join(sorted(unknown))}")
     cfg = Config(**{name: _section(cls, data.get(name, {}), name)
                     for name, cls in sections.items()})
-    if cfg.tracking.direction not in ("down", "up", "left", "right"):
-        raise ValueError("[tracking] direction must be down, up, left or right")
+    d = cfg.tracking.direction
+    if isinstance(d, str):
+        if d not in ("auto", "down", "up", "left", "right"):
+            raise ValueError("[tracking] direction must be auto, down, up, left, "
+                             "right or an angle in degrees")
+    elif isinstance(d, bool) or not -360 <= d <= 360:
+        raise ValueError("[tracking] direction angle must be between -360 and 360 degrees")
+    if cfg.detection.radius not in ("auto", "manual"):
+        raise ValueError("[detection] radius must be auto or manual")
+    for colour, gate in cfg.gates.routes.items():
+        if colour not in cfg.classification.classes:
+            raise ValueError(f"[gates] routes: {colour!r} is not in classification.classes")
+        if not 1 <= gate <= len(cfg.gates.positions_mm):
+            raise ValueError(f"[gates] routes: {colour} -> gate {gate} but only "
+                             f"{len(cfg.gates.positions_mm)} gate position(s) are set")
     if cfg.detection.channel not in ("gray", "chroma"):
         raise ValueError("[detection] channel must be gray or chroma")
     return cfg
