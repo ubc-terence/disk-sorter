@@ -10,3 +10,4 @@ camera_*.jpg
 firmware/.pio/
 firmware/.vscode/
 .DS_Store
+.superpowers/
