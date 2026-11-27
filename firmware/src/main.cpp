@@ -1,21 +1,24 @@
 // Disk sorter gate controller for the ESP32-C3 Super Mini.
 //
-// Host -> board, one line per disk as it crosses the camera's trigger line:
-//   C<class> <speed_mm_s>    e.g. "C2 48.5"
-//   C<class>                 speed unknown: DEFAULT_TRAVEL_MS is used
+// The host decides when each gate is open. Host -> board:
+//   G<mask>      bit g-1 = gate g open, e.g. "G3" opens gates 1 and 2. Sent on
+//                change and every 200 ms as a heartbeat. Replies "ACK G<mask>"
+//                only when the mask changes.
 // Also:
-//   PING                     replies PONG
-//   T<gate>                  swing gate 1..NUM_GATES for 1 s (wiring / angle check)
-//   ?                        print the configuration
-// Board -> host: one ACK or ERR line per command.
+//   PING         replies PONG
+//   T<gate>      swing gate 1..NUM_GATES for 1 s (wiring / angle check),
+//                regardless of mask and watchdog
+//   ?            print pins, angles and watchdog
+// If no G line arrives for WATCHDOG_MS, all gates close ("watchdog: gates closed").
 #include <Arduino.h>
 
-#include "GateScheduler.h"
+#include "GateControl.h"
 #include "config.h"
 
-static const TimingParams TIMING = {DISK_DIAMETER_MM, LATENCY_MS, LEAD_MS, HOLD_MS,
-                                    DEFAULT_PASS_MS, MIN_SPEED_MM_S};
-static GateQueue queues[NUM_GATES];
+static Watchdog watchdog(WATCHDOG_MS);
+static uint8_t hostMask = 0;
+static uint32_t testUntil[NUM_GATES];
+static bool testActive[NUM_GATES];
 static bool gateOpen[NUM_GATES];
 
 static const uint32_t SERVO_HZ = 50;
@@ -29,14 +32,10 @@ static void writeAngle(int gate, int angle) {
 
 static void printConfig() {
     for (int g = 0; g < NUM_GATES; g++) {
-        Serial.printf("gate %d: pin %d, rest %d, divert %d, %.0f mm, default %lu ms\n",
-                      g + 1, SERVO_PINS[g], REST_ANGLE[g], DIVERT_ANGLE[g],
-                      GATE_DISTANCE_MM[g], (unsigned long)DEFAULT_TRAVEL_MS[g]);
+        Serial.printf("gate %d: pin %d, rest %d, divert %d\n", g + 1, SERVO_PINS[g],
+                      REST_ANGLE[g], DIVERT_ANGLE[g]);
     }
-    for (int c = 0; c < NUM_CLASSES; c++) {
-        Serial.printf("class %d -> %s%d\n", c, CLASS_TO_GATE[c] < 0 ? "pass-through " : "gate ",
-                      CLASS_TO_GATE[c] + 1);
-    }
+    Serial.printf("watchdog: %lu ms\n", (unsigned long)WATCHDOG_MS);
 }
 
 static void handleLine(const char* line) {
@@ -55,32 +54,21 @@ static void handleLine(const char* line) {
             Serial.printf("ERR no gate %s\n", line + 1);
             return;
         }
-        queues[g].add({now, now + 1000});
+        testUntil[g] = now + 1000;
+        testActive[g] = true;
         Serial.printf("ACK test gate %d\n", g + 1);
         return;
     }
-    SortCommand cmd;
-    if (!parseSortCommand(line, cmd)) {
-        Serial.printf("ERR bad command '%s'\n", line);
+    uint8_t mask;
+    if (parseGateMask(line, NUM_GATES, mask)) {
+        watchdog.feed(now);
+        if (mask != hostMask) {
+            hostMask = mask;
+            Serial.printf("ACK G%u\n", (unsigned)mask);
+        }
         return;
     }
-    if (cmd.cls >= NUM_CLASSES) {
-        Serial.printf("ERR class %d not in CLASS_TO_GATE\n", cmd.cls);
-        return;
-    }
-    int g = CLASS_TO_GATE[cmd.cls];
-    if (g < 0) {
-        Serial.printf("ACK C%d pass-through\n", cmd.cls);
-        return;
-    }
-    Window w = gateWindow(now, cmd, {GATE_DISTANCE_MM[g], DEFAULT_TRAVEL_MS[g]}, TIMING);
-    if (!queues[g].add(w)) {
-        Serial.printf("ERR gate %d queue full, C%d dropped\n", g + 1, cmd.cls);
-        return;
-    }
-    Serial.printf("ACK C%d gate %d open in %lu ms for %lu ms%s\n", cmd.cls, g + 1,
-                  (unsigned long)(w.openAt - now), (unsigned long)(w.closeAt - w.openAt),
-                  cmd.hasSpeed && cmd.speedMmS >= MIN_SPEED_MM_S ? "" : " (default timing)");
+    Serial.printf("ERR bad command '%s'\n", line);
 }
 
 void setup() {
@@ -89,6 +77,7 @@ void setup() {
         ledcAttach(SERVO_PINS[g], SERVO_HZ, SERVO_BITS);
         writeAngle(g, REST_ANGLE[g]);
         gateOpen[g] = false;
+        testActive[g] = false;
     }
     Serial.println("disk sorter gate controller ready");
 }
@@ -108,8 +97,13 @@ void loop() {
         }
     }
     uint32_t now = millis();
+    if (hostMask && watchdog.expired(now)) {
+        hostMask = 0;
+        Serial.println("watchdog: gates closed");
+    }
     for (int g = 0; g < NUM_GATES; g++) {
-        bool open = queues[g].isOpen(now);
+        if (testActive[g] && (int32_t)(now - testUntil[g]) >= 0) testActive[g] = false;
+        bool open = ((hostMask >> g) & 1) || testActive[g];
         if (open != gateOpen[g]) {
             writeAngle(g, open ? DIVERT_ANGLE[g] : REST_ANGLE[g]);
             gateOpen[g] = open;
