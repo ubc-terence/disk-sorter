@@ -51,10 +51,8 @@ speed_window_s = 1.0   # seconds of history used to estimate belt speed
 disk_diameter_mm = 24.65   # real disk size; gives the px/mm scale at any camera height
 learn_window = 15      # auto: number of recent detections used to learn radius/direction
 learn_min = 3          # auto: minimum detections before the learned values are used
-# Old trigger-line settings; still used by the current tracker, to be removed.
+# Old trigger-line setting; to be removed.
 trigger_line = 0.6     # position of the trigger line as a fraction of the frame along travel
-max_jump_px = 80       # max distance from a track's predicted position to still match it
-max_missed = 5         # frames a track may go undetected before it is dropped
 
 [gates]
 positions_mm = [40.0, 90.0]            # gate positions along travel, in mm; gate 1 is the first

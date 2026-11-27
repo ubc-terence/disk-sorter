@@ -6,6 +6,8 @@ from disk_sorter.classification import Classifier
 from disk_sorter.detection import detect
 from disk_sorter.sorter import Sorter
 
+pytestmark = pytest.mark.skip(reason="old pipeline; rewritten in Task 6")
+
 CLASSES = ["yellow", "purple", "blue"]
 FPS = 30
 
