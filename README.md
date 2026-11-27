@@ -71,7 +71,7 @@ The default routing is yellow → gate 1, purple → gate 2, and blue → end bi
 
 ```sh
 cd firmware
-pio test -e native                      # 4 unit tests of the parser and watchdog, on the Mac
+pio test -e native                      # 8 unit tests of the parser, line reader and watchdog, on the Mac
 pio run -t upload                       # build and flash (add --upload-port /dev/cu.usbmodemXXXX)
 pio device monitor                      # then type: ?   PING   T1   T2   G1   G3   G0
 ```
@@ -90,7 +90,7 @@ If the upload can't find the board, hold **BOOT**, tap **RESET**, release BOOT, 
 | `T1`, `T2`    | swing that gate for 1 s (wiring check; ignores the mask and watchdog)     |
 | `?`           | board prints its pins, angles and watchdog                                |
 
-The host sends `G<mask>` whenever the mask changes and every `heartbeat_s` (0.2 s). The board replies `ACK G<mask>` only when the mask changes, `ERR …` for a bad command, and prints `disk sorter gate controller ready` at boot. The host prints these as `board: …`.
+The host sends `G<mask>` whenever the mask changes and every `heartbeat_s` (0.2 s). The board replies `ACK G<mask>` only when the mask changes, `ERR …` for a bad command (a line over 63 characters is dropped whole with `ERR line too long`), and prints `disk sorter gate controller ready` at boot. The host prints these as `board: …`.
 
 **Watchdog:** if no `G` line arrives for 500 ms, the board closes all gates and prints `watchdog: gates closed`. A crashed or unplugged host can't leave a gate stuck open.
 

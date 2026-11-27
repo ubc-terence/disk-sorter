@@ -17,3 +17,20 @@ private:
     uint32_t last_ = 0;
     bool fed_ = false;
 };
+
+// Assembles serial bytes into lines. A line longer than MAX_LEN characters is discarded
+// whole (never dispatched truncated): feed() returns TOO_LONG at its newline.
+class LineReader {
+public:
+    static const int MAX_LEN = 63;
+    enum Result { NONE, LINE, TOO_LONG };
+
+    // On LINE, line() holds the text without '\n' or a trailing '\r'. Empty lines -> NONE.
+    Result feed(char c);
+    const char* line() const { return buf_; }
+
+private:
+    char buf_[MAX_LEN + 1] = {0};
+    int len_ = 0;
+    bool overflow_ = false;
+};

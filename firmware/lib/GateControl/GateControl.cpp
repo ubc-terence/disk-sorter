@@ -16,3 +16,25 @@ bool parseGateMask(const char* line, uint8_t numGates, uint8_t& mask) {
     mask = (uint8_t)v;
     return true;
 }
+
+LineReader::Result LineReader::feed(char c) {
+    if (c != '\n') {
+        if (len_ < MAX_LEN) {
+            buf_[len_++] = c;
+        } else {
+            overflow_ = true;
+        }
+        return NONE;
+    }
+    bool tooLong = overflow_;
+    int n = len_;
+    len_ = 0;
+    overflow_ = false;
+    if (tooLong) {
+        buf_[0] = '\0';
+        return TOO_LONG;
+    }
+    if (n && buf_[n - 1] == '\r') n--;
+    buf_[n] = '\0';
+    return n ? LINE : NONE;
+}

@@ -10,6 +10,7 @@
 //                regardless of mask and watchdog
 //   ?            print pins, angles and watchdog
 // If no G line arrives for WATCHDOG_MS, all gates close ("watchdog: gates closed").
+// A line longer than 63 characters is discarded and answered "ERR line too long".
 #include <Arduino.h>
 
 #include "GateControl.h"
@@ -83,17 +84,17 @@ void setup() {
 }
 
 void loop() {
-    static char buf[64];
-    static size_t len = 0;
+    static LineReader reader;
     while (Serial.available()) {
-        char c = Serial.read();
-        if (c == '\n') {
-            buf[len] = '\0';
-            if (len && buf[len - 1] == '\r') buf[--len] = '\0';
-            if (len) handleLine(buf);
-            len = 0;
-        } else if (len < sizeof(buf) - 1) {
-            buf[len++] = c;
+        switch (reader.feed((char)Serial.read())) {
+            case LineReader::LINE:
+                handleLine(reader.line());
+                break;
+            case LineReader::TOO_LONG:
+                Serial.println("ERR line too long");   // dropped whole, never truncated
+                break;
+            case LineReader::NONE:
+                break;
         }
     }
     uint32_t now = millis();
