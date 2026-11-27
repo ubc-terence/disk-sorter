@@ -46,12 +46,17 @@ class Track:
     def displacement(self):
         return self.pos[0] - self.first[1], self.pos[1] - self.first[2]
 
-    def velocity(self, min_span_s=0.3):
-        """(vx, vy) in px/s, least squares over the windowed points; None if too short."""
+    def velocity(self, min_span_s=0.3, window_s=None):
+        """(vx, vy) in px/s, least squares over the windowed points; None if too short.
+
+        window_s, if given, fits only the points within window_s of the newest one."""
         if len(self.points) < 2:
             return None
         t, x, y = np.array(self.points, dtype=float).T
-        if np.ptp(t) < min_span_s:
+        if window_s is not None:
+            keep = t >= t[-1] - window_s - 1e-9
+            t, x, y = t[keep], x[keep], y[keep]
+        if len(t) < 2 or np.ptp(t) < min_span_s:
             return None
         t = t - t[0]
         return float(np.polyfit(t, x, 1)[0]), float(np.polyfit(t, y, 1)[0])

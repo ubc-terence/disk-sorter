@@ -19,6 +19,10 @@ from .serial_out import SerialOut
 from .tracking import CentroidTracker, Track
 
 DEFAULT_R_PX = 20   # match radius before anything is known about the disks
+# The gate lead also looks at a short recent speed fit, so a disk restarting after a stop
+# gets its full lead within ~0.3 s instead of waiting for the speed window to age out.
+LEAD_WINDOW_S = 0.3
+LEAD_MIN_SPAN_S = 0.2
 
 
 @dataclass
@@ -59,6 +63,14 @@ class Sorter:
         if dcfg.radius != "auto" or not cal.locked:
             return True
         return in_radius_band(tr.radius, cal.radius_px, dcfg)
+
+    @staticmethod
+    def lead_speed_mm_s(tr: Track, belt: BeltFrame) -> float | None:
+        """Speed along the belt for the gate lead, mm/s: the larger of the full-window and
+        the short recent fit (None if the track is too young for either)."""
+        fits = [tr.velocity(), tr.velocity(LEAD_MIN_SPAN_S, LEAD_WINDOW_S)]
+        along = [float(np.dot(v, belt.u)) / belt.px_per_mm for v in fits if v is not None]
+        return max(along) if along else None
 
     def gate_of(self, label: str | None) -> int | None:
         return self.cfg.gates.routes.get(label) if label else None
@@ -113,8 +125,7 @@ class Sorter:
                 if (not tr.classified or tr.done or t - tr.last_seen > tc.max_missed_s
                         or not self.in_band(tr)):
                     continue
-                v = tr.velocity()
-                v_mm_s = 0.0 if v is None else float(np.dot(v, belt.u)) / belt.px_per_mm
+                v_mm_s = self.lead_speed_mm_s(tr, belt) or 0.0
                 disks.append(DiskState(belt.s_mm(*tr.pos), v_mm_s, r_mm,
                                        self.gate_of(tr.label)))
             self.mask, self.conflicts = gate_mask(disks, gc)

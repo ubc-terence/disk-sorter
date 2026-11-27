@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from disk_sorter.config import TrackingConfig
 from disk_sorter.tracking import CentroidTracker
@@ -76,3 +77,13 @@ def test_two_disks_side_by_side_keep_ids():
         if ids is None:
             ids = cur
         assert cur == ids
+
+
+def test_velocity_window_fits_only_recent_points():
+    tr = CentroidTracker(TrackingConfig())
+    frames = [[det(100, 50)] for _ in range(20)]                 # stopped
+    frames += [[det(100, 50 + 4 * i)] for i in range(1, 11)]     # then 120 px/s
+    (track,) = run(tr, frames)
+    assert track.velocity()[1] < 100                             # full window lags
+    assert track.velocity(0.2, window_s=0.3)[1] == pytest.approx(120, abs=1)
+    assert track.velocity(0.5, window_s=0.3) is None             # span too short

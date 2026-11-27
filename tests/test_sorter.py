@@ -265,3 +265,56 @@ def test_remount_to_a_new_height_relearns_the_scale(taught):
     log = run(sorter, disks, angle, r2, ppf(r2),
               frames_until(disks, angle, r2, ppf(r2), GATES[-1] + 25), t0=t0)
     check_routing(log, disks, routed=range(len(disks)))
+
+
+def test_fast_belt_opens_gate_with_speed_lead(taught):
+    # At 150 mm/s the speed lead (v * (lead_s + latency_s)) dwarfs margin_mm: each gate
+    # must first open when the disk's leading edge is that far away, not at the margin.
+    gates = [60.0, 100.0]
+    sorter = make_sorter(taught, gates)
+    gc = sorter.cfg.gates
+    r, angle, mm_s = 25, 0, 150.0
+    speed = ppf(r, mm_s)
+    disks = learners_then(["yellow", "purple"], r, spacing_mm=100.0)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, gates[-1] + 25))
+    r_mm, step_mm = D_MM / 2, mm_s / FPS
+    expected = mm_s * (gc.lead_s + gc.latency_s) + gc.margin_mm
+    assert expected - gc.margin_mm > 5 * step_mm        # the lead is what's under test
+    for g, (p, i) in enumerate(zip(gates, (len(LEARNERS), len(LEARNERS) + 1)), 1):
+        first = next(k for k, (mask, *_) in enumerate(log) if mask & (1 << (g - 1)))
+        gap = p - (log[first][1][i] + r_mm)
+        assert gap == pytest.approx(expected, abs=step_mm + 1), f"gate {g}"
+    assert [(e.label, e.gate) for e in events_of(log)] == [("yellow", 1), ("purple", 2)]
+
+
+def test_speed_lead_recovers_quickly_after_a_restart(taught, monkeypatch):
+    # After a stop the 1 s speed window still holds stopped samples; the lead must not
+    # wait for them to age out, or a restarting disk reaches its gate before it opens.
+    import disk_sorter.sorter as sorter_mod
+    fed = {}                          # frame time -> DiskStates given to gate_mask
+    real = sorter_mod.gate_mask
+    monkeypatch.setattr(sorter_mod, "gate_mask",
+                        lambda disks, gc: (fed.__setitem__(now[0], list(disks)),
+                                           real(disks, gc))[1])
+    now = [0.0]
+    gates = [40.0, 65.0]
+    sorter = make_sorter(taught, gates)
+    r, angle, mm_s = 40, 0, 60.0
+    speed = ppf(r, mm_s)
+    disks = learners_then(["yellow"], r)
+    _, _, _, entry = belt_axis(angle)
+    start = int(round((entry - 10 * ppm(r) - disks[-1][0]) / speed))   # stop at s = -10
+    stops = [(start, start + 2 * FPS)]
+    for i, (frame, t) in enumerate(belt_frames(disks, angle, r, speed,
+                                                start + 2 * FPS + 12, stops=stops)):
+        now[0] = t
+        sorter.process(frame, t)
+    s_stop = belt_layout(disks, angle, belt_travel(start, speed, stops))[-1][3] / ppm(r)
+    assert s_stop == pytest.approx(-10, abs=mm_s / FPS)
+    moving = start + 2 * FPS          # the belt moves again from the next frame on
+    (stopped,) = [d for d in fed[(moving - 1) / FPS] if d.gate == 1]
+    assert abs(stopped.v_mm_s) < 2
+    k = int(0.35 * FPS)
+    (restarted,) = [d for d in fed[(moving + k) / FPS] if d.gate == 1]
+    assert restarted.v_mm_s >= 0.8 * mm_s
