@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from disk_sorter.config import Config, load_config
-from disk_sorter.serial_out import SerialOut, format_message
+from disk_sorter.serial_out import SerialOut, format_gates
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -31,22 +31,30 @@ def test_partial_config_overrides_only_given_keys(tmp_path):
     assert (cfg.serial.port, cfg.serial.baud, cfg.detection.min_r) == ("/dev/cu.x", 115200, 33)
 
 
-def test_message_format():
-    assert format_message(2, 48.46) == "C2 48.5\n"
-    assert format_message(0) == "C0\n"
+def test_gate_format():
+    assert format_gates(0) == "G0\n"
+    assert format_gates(3) == "G3\n"
+
+
+def test_set_gates_change_and_heartbeat():
+    out = SerialOut("")
+    assert out.set_gates(1, 0.0) == "G1\n"
+    assert out.set_gates(1, 0.1) is None
+    assert out.set_gates(1, 0.25) == "G1\n"
+    assert out.set_gates(0, 0.26) == "G0\n"
 
 
 def test_serial_degrades_without_port():
     out = SerialOut("")
     assert not out.connected
-    assert out.send(1, 50.0) == "C1 50.0\n"
+    assert out.set_gates(1, 0.0) == "G1\n"
     assert out.poll() == []
 
 
 def test_serial_degrades_with_bad_port():
     out = SerialOut("/dev/does-not-exist")
     assert not out.connected
-    out.send(3)
+    out.set_gates(3, 0.0)
     out.close()
 
 

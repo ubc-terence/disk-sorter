@@ -88,7 +88,7 @@ def run(cfg: Config, calibrate=False, use_serial=True):
     n = clf.load(ccfg.samples_file)
     print(f"loaded {n} sample(s) from {ccfg.samples_file}" if n else
           "no samples yet: teach each colour with the number keys")
-    out = SerialOut(cfg.serial.port if use_serial else "", cfg.serial.baud)
+    out = SerialOut(cfg.serial.port if use_serial else "", cfg.serial.baud, cfg.gates.heartbeat_s)
     sorter = Sorter(cfg, clf, out)
     cap = open_camera(cfg.camera)
     normal_det = cfg.detection

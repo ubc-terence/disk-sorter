@@ -1,9 +1,10 @@
-"""Send sorted classes to the microcontroller as lines like "C2 48.5\\n".
+"""Send the desired gate state to the microcontroller as lines like "G3\\n".
 
-Protocol (host -> board), one line per disk as it crosses the trigger line:
-    C<n> <speed>   class n (1-based, 0 = unknown), belt speed in mm/s
-    C<n>           same, speed unknown: the board uses its default travel time
-The board replies with free-form lines (ACK/ERR), which are printed.
+Protocol (host -> board):
+    G<mask>   desired gate state; bit g-1 set = gate g open (G0 = all closed)
+The host sends it whenever the mask changes and again every heartbeat_s, so the
+board knows the host is alive. If the board hears nothing for 500 ms it closes
+all gates. The board replies with ACK/ERR/ready lines, which poll() returns.
 
 With no port configured, or if the port can't be opened, every call is a no-op
 apart from a console message, so the sorter runs without hardware attached.
@@ -14,15 +15,16 @@ except ImportError:          # pyserial is optional at runtime
     serial = None
 
 
-def format_message(code, speed_mm_s=None):
-    if speed_mm_s is None:
-        return f"C{code}\n"
-    return f"C{code} {speed_mm_s:.1f}\n"
+def format_gates(mask):
+    return f"G{int(mask)}\n"
 
 
 class SerialOut:
-    def __init__(self, port="", baud=115200):
+    def __init__(self, port="", baud=115200, heartbeat_s=0.2):
         self.port = None
+        self.heartbeat_s = heartbeat_s
+        self._last_mask = None
+        self._last_sent = None
         self._buf = b""
         if not port:
             print("serial: no port configured, running without a microcontroller")
@@ -45,8 +47,13 @@ class SerialOut:
     def connected(self):
         return self.port is not None
 
-    def send(self, code, speed_mm_s=None):
-        msg = format_message(code, speed_mm_s)
+    def set_gates(self, mask, t):
+        """Write G<mask> if it changed or heartbeat_s has passed; return the line, else None."""
+        if (mask == self._last_mask and self._last_sent is not None
+                and t - self._last_sent < self.heartbeat_s):
+            return None
+        self._last_mask, self._last_sent = mask, t
+        msg = format_gates(mask)
         if self.port is None:
             return msg
         try:
