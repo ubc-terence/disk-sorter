@@ -13,6 +13,7 @@ import numpy as np
 from .config import TrackingConfig
 
 PREDICT_CAP_S = 0.2   # a lost track is looked for near where it was, not extrapolated further
+HISTORY = 60          # radii/labs kept per track (~2 s at 30 fps); a stopped disk can't grow them
 
 
 @dataclass
@@ -20,8 +21,8 @@ class Track:
     id: int
     points: deque = field(default_factory=deque)   # (t, x, y), within speed_window_s, >= 2 kept
     first: tuple = (0.0, 0.0, 0.0)                 # (t, x, y) of the first detection
-    radii: list = field(default_factory=list)
-    labs: list = field(default_factory=list)
+    radii: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    labs: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     last_seen: float = 0.0
     label: str | None = None
     classified: bool = False

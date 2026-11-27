@@ -53,8 +53,6 @@ class TrackingConfig:
     disk_diameter_mm: float = 24.65
     learn_window: int = 15
     learn_min: int = 3
-    # Kept until a later task removes it.
-    trigger_line: float = 0.6
 
 
 @dataclass

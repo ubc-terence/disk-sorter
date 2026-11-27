@@ -1,88 +1,230 @@
-"""Disks moving across synthetic frames: each must be sent exactly once."""
+"""Synthetic belts through the whole pipeline: learn, classify at the line, open gates."""
+import math
+
+import numpy as np
 import pytest
 
-from conftest import R, make_frame
+from conftest import FPS, belt_axis, belt_frames, belt_layout, belt_travel, make_frame
 from disk_sorter.classification import Classifier
+from disk_sorter.config import Config
 from disk_sorter.detection import detect
 from disk_sorter.sorter import Sorter
 
-pytestmark = pytest.mark.skip(reason="old pipeline; rewritten in Task 6")
-
 CLASSES = ["yellow", "purple", "blue"]
-FPS = 30
+ROUTES = {"yellow": 1, "purple": 2}
+D_MM = 24.65
+# The default gates (40, 90 mm) fall outside a 640x480 frame for some of these radii and
+# angles; these keep both gates, and a disk just past gate 2, in view for all of them.
+GATES = [10.0, 35.0]
+WINDOW = (-25.0, 20.0)       # a gate may be open only while its disk is this close, mm
+SPEED_MM_S = 20.0            # fast enough to be quick, slow enough that lead stays in WINDOW
+
+
+def ppm(r):
+    return 2 * r / D_MM
+
+
+def ppf(r, mm_s=SPEED_MM_S):
+    return mm_s * ppm(r) / FPS
 
 
 class FakeOut:
     def __init__(self):
         self.sent = []
 
-    def send(self, code, speed=None):
-        self.sent.append((code, speed))
-        return f"C{code}\n"
+    def set_gates(self, mask, t):
+        self.sent.append((t, mask))
+        return f"G{mask}\n"
 
 
-@pytest.fixture
-def sorter(cfg):
+@pytest.fixture(scope="module")
+def taught():
     clf = Classifier(CLASSES, unknown_threshold=20)
     for c in CLASSES:
-        (*_, lab), = detect(make_frame([(320, 240, c)]), cfg.detection)
+        (*_, lab), = detect(make_frame([(320, 240, c)]), Config().detection)
         clf.teach([lab], c)
-    return Sorter(cfg, clf, FakeOut())
+    return clf
 
 
-def run_belt(sorter, disks, px_per_frame, frames):
-    """disks = [(x, start_y, colour)] moving down the frame at a fixed speed."""
-    events = []
-    for i in range(frames):
-        y_off = i * px_per_frame
-        visible = [(x, y + y_off, c) for x, y, c in disks if -R < y + y_off < 480 + R]
-        events += sorter.process(make_frame(visible, seed=i), i / FPS)
-    return events
+def make_sorter(clf, gates=GATES):
+    cfg = Config()
+    cfg.gates.positions_mm = list(gates)
+    fresh = Classifier(CLASSES, unknown_threshold=20)
+    for lab, label in zip(clf.labs, clf.labels):
+        fresh.teach([lab], label)
+    return Sorter(cfg, fresh, FakeOut())
 
 
-def test_each_disk_sent_once_with_varied_spacing(sorter):
-    # Uneven gaps along the belt, some disks side by side.
-    disks = [(200, -40, "yellow"), (440, -60, "blue"), (320, -200, "purple"),
-             (200, -320, "blue"), (440, -330, "yellow"), (320, -560, "purple")]
-    events = run_belt(sorter, disks, px_per_frame=12, frames=110)
-    assert len(events) == len(disks)
-    assert sorted(e.label for e in events) == sorted(c for *_, c in disks)
-    assert len(sorter.out.sent) == len(disks)
+def lineup(colours, r, first_mm=0.0, spacing_mm=45.0, across_px=0.0):
+    """Disks entering one after another: (offset_along_px, offset_across_px, colour)."""
+    return [(-r - (first_mm + k * spacing_mm) * ppm(r), across_px, c)
+            for k, c in enumerate(colours)]
 
 
-def test_speed_is_measured_in_mm_per_s(sorter):
-    (ev,) = run_belt(sorter, [(320, -40, "blue")], px_per_frame=10, frames=50)
-    px_per_mm = 2 * R / sorter.cfg.tracking.disk_diameter_mm
-    expected = 10 * FPS / px_per_mm                  # ~91 mm/s
-    assert ev.speed_mm_s == pytest.approx(expected, rel=0.08)
-    assert sorter.out.sent == [(3, ev.speed_mm_s)]
+def frames_until(disks, angle, r, speed, s_end_mm, stops=()):
+    """Frames needed for the last disk to reach s_end_mm (plus any stopped frames)."""
+    _, _, _, entry = belt_axis(angle)
+    lag = max(entry - along for along, _, _ in disks) + s_end_mm * ppm(r)
+    return int(math.ceil(lag / speed)) + sum(b - a for a, b in stops) + 1
 
 
-def test_disk_stopping_on_the_line_triggers_once(sorter):
-    line = sorter.tracker.line_pixels((480, 640))
-    events = []
-    for i in range(60):
-        y = min(line - 50 + i * 5, line + 10)        # moves over the line, then stops
-        events += sorter.process(make_frame([(320, y, "yellow")], seed=i), i / FPS)
-    assert [e.label for e in events] == ["yellow"]
+def run(sorter, disks, angle, r, speed, frames, stops=(), t0=0.0):
+    """Returns [(mask, [true s_mm per disk], events)] per frame."""
+    log = []
+    for i, (frame, t) in enumerate(belt_frames(disks, angle, r, speed, frames, stops=stops)):
+        events = sorter.process(frame, t0 + t)
+        truth = [s / ppm(r) for *_, s in
+                 belt_layout(disks, angle, belt_travel(i, speed, stops))]
+        log.append((sorter.mask, truth, events))
+    return log
 
 
-def test_unknown_colour_is_sent_as_code_0(sorter):
-    run_belt(sorter, [(320, -40, "green")], px_per_frame=12, frames=40)
-    assert [code for code, _ in sorter.out.sent] == [0]
+def events_of(log):
+    return [e for *_, evs in log for e in evs]
 
 
-def test_upward_belt(sorter):
-    sorter.tracker.__init__(type(sorter.cfg.tracking)(direction="up"))
-    events = []
-    for i in range(45):
-        events += sorter.process(make_frame([(320, 520 - 12 * i, "purple")], seed=i), i / FPS)
-    assert [e.label for e in events] == ["purple"]
+def check_routing(log, disks, routed, gates=GATES):
+    """Every opening of gate g belongs to a routed disk for g that is at g; every such
+    disk opens its gate at least once."""
+    colours = [c for *_, c in disks]
+    opened = set()
+    for k, (mask, truth, _) in enumerate(log):
+        for g, p in enumerate(gates, 1):
+            if not mask & (1 << (g - 1)):
+                continue
+            here = [i for i in routed if ROUTES.get(colours[i]) == g
+                    and p + WINDOW[0] <= truth[i] <= p + WINDOW[1]]
+            assert here, (f"frame {k}: gate {g} open, s = "
+                          f"{[(colours[i], round(truth[i], 1)) for i in range(len(disks))]}")
+            opened.update(here)
+    assert opened == {i for i in routed if colours[i] in ROUTES}
+    labels = sorted(e.label for e in events_of(log))
+    assert labels == sorted(colours[i] for i in routed)
+    for e in events_of(log):
+        assert e.gate == ROUTES.get(e.label) and not e.taught
 
 
-def test_teach_on_crossing_teaches_instead_of_sending(sorter):
+LEARNERS = ["yellow", "purple", "yellow"]
+ROUTED = ["yellow", "purple", "blue", "purple", "blue", "yellow"]
+
+
+def learners_then(colours, r, gap_mm=70.0, spacing_mm=45.0):
+    """Three learning disks, then colours spaced so they enter after lock."""
+    first = lineup(LEARNERS, r, spacing_mm=spacing_mm)
+    start = 2 * spacing_mm + gap_mm
+    return first + lineup(colours, r, first_mm=start, spacing_mm=spacing_mm)
+
+
+def test_first_three_disks_open_nothing(taught):
+    sorter = make_sorter(taught)
+    r, angle, speed = 40, 90, ppf(40)
+    disks = lineup(LEARNERS, r)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, GATES[-1] + 25))
+    assert sorter.calibration.locked
+    assert all(mask == 0 for mask, *_ in log)
+    assert all(m == 0 for _, m in sorter.out.sent)
+    assert events_of(log) == []
+
+
+@pytest.mark.parametrize("angle,r", [(0, 40), (30, 40), (90, 25), (225, 60)])
+def test_each_disk_opens_its_gate_only_at_the_gate(taught, angle, r):
+    sorter = make_sorter(taught)
+    disks = learners_then(ROUTED, r)
+    speed = ppf(r)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, GATES[-1] + 25))
+    # Each direction sample is one diameter of travel, so a few px of centre error
+    # is a few degrees.
+    assert (sorter.calibration.angle_deg - angle + 180) % 360 - 180 == pytest.approx(0, abs=5)
+    assert sorter.calibration.radius_px == pytest.approx(r, abs=2)
+    check_routing(log, disks, routed=range(len(LEARNERS), len(disks)))
+
+
+def test_slow_belt(taught):
+    sorter = make_sorter(taught)
+    r, angle, speed = 40, 90, 0.5
+    disks = learners_then(["yellow", "purple", "blue"], r, spacing_mm=40.0, gap_mm=40.0)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, GATES[-1] + 25))
+    check_routing(log, disks, routed=range(len(LEARNERS), len(disks)))
+
+
+def test_stop_before_gate(taught):
+    gates = [40.0, 65.0]
+    sorter = make_sorter(taught, gates)
+    r, angle, speed = 40, 0, ppf(40)
+    disks = learners_then(["yellow"], r)
+    _, _, _, entry = belt_axis(angle)
+    # Stop when the yellow disk is at s = 10 mm, for 3 s.
+    start = int(round((entry + 10 * ppm(r) - disks[-1][0]) / speed))
+    stops = [(start, start + 3 * FPS)]
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, gates[-1] + 25, stops), stops=stops)
+    during = log[start:start + 3 * FPS]
+    assert during[0][1][-1] == pytest.approx(10, abs=0.5)
+    assert all(mask & 1 == 0 for mask, *_ in during)
+    after = [mask & 1 for mask, *_ in log[start + 3 * FPS:]]
+    assert any(after)
+    check_routing(log, disks, routed=[len(disks) - 1], gates=gates)
+
+
+def test_disk_first_seen_past_classify_line_is_ignored(taught):
+    sorter = make_sorter(taught)
+    r, angle, speed = 40, 90, ppf(40)
+    disks = lineup(LEARNERS, r)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, 120))      # all gone from view
+    assert sorter.calibration.locked
+    _, _, _, entry = belt_axis(angle)
+    late = [(entry, 0.0, "yellow")]                            # appears at s = 0
+    log2 = run(sorter, late, angle, r, speed, 3 * FPS, t0=len(log) / FPS)
+    assert log2[0][1][0] == pytest.approx(0)
+    assert events_of(log2) == []
+    assert all(mask == 0 for mask, *_ in log2)
+
+
+def test_long_frame_gap_closes_gates(taught):
+    sorter = make_sorter(taught)
+    r, angle, speed = 40, 90, ppf(40)
+    disks = learners_then(["yellow"], r)
+    t = 0.0
+    for i, (frame, t) in enumerate(belt_frames(disks, angle, r, speed, 2000)):
+        sorter.process(frame, t)
+        if sorter.mask & 1:
+            break
+    assert sorter.mask & 1
+    blank = np.full((480, 640, 3), 128, np.uint8)
+    sorter.process(blank, t + 2.0)
+    assert sorter.mask == 0
+    assert sorter.out.sent[-1] == (t + 2.0, 0)
+
+
+def test_downstream_motion_not_learned(taught):
+    sorter = make_sorter(taught)
+    r, angle, speed = 40, 90, ppf(40)
+    disks = lineup(LEARNERS, r)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, 120))
+    learned = sorter.calibration.angle_deg
+    assert learned == pytest.approx(90, abs=5)
+    # Disks crossing sideways (0 deg), past the last gate (s = 45 mm on the 90 deg belt).
+    sideways = lineup(["blue"] * 4, r, spacing_mm=45.0, across_px=45 * ppm(r))
+    run(sorter, sideways, 0, r, speed, frames_until(sideways, 0, r, speed, 110),
+        t0=len(log) / FPS)
+    assert sorter.calibration.angle_deg == pytest.approx(learned, abs=2)
+    assert sorter.calibration.radius_px == pytest.approx(r, abs=2)
+
+
+def test_teach_on_crossing(taught):
+    sorter = make_sorter(taught)
     sorter.teach_label = "blue"
     before = sorter.classifier.counts()["blue"]
-    run_belt(sorter, [(320, -40, "blue")], px_per_frame=12, frames=40)
+    r, angle, speed = 40, 90, ppf(40)
+    disks = learners_then(["blue"], r)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, GATES[-1] + 25))
     assert sorter.classifier.counts()["blue"] == before + 1
-    assert sorter.out.sent == []
+    (ev,) = events_of(log)
+    assert ev.taught and ev.gate is None and ev.track.label is None
+    assert all(mask == 0 for mask, *_ in log)
