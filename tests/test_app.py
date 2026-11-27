@@ -57,3 +57,37 @@ def test_draw_unlocked_and_locked_do_not_raise():
             app.draw(img, s, True, status)
             assert img.shape == frame.shape
     assert drawn == {(False, True), (True, True)}
+
+
+def _track(label=None, radius=40, lab=(0.0, 0.0, 0.0)):
+    from disk_sorter.tracking import Track
+    tr = Track(7, label=label)
+    tr.radii.append(radius)
+    tr.labs.append(np.array(lab))
+    return tr
+
+
+def test_classified_disk_shows_its_fixed_label():
+    s = _sorter()
+    s.classifier.teach([np.array([50.0, 0.0, 60.0])], "yellow")
+    purple_lab = (30.0, 40.0, -30.0)
+    assert app.label_text(s, _track(label="purple", lab=(50.0, 0.0, 60.0))) == \
+        ("purple", "purple")
+    label, text = app.label_text(s, _track(lab=purple_lab))     # live: nearest sample
+    assert label == "unknown" and text.startswith("unknown ")
+
+
+def test_speed_text_along_the_belt():
+    from disk_sorter.calibration import BeltFrame
+    tr = _track()
+    for i in range(16):
+        tr.points.append((i / 30, 100.0, 50.0 + 4 * i))         # 120 px/s down
+    belt = BeltFrame((320.0, 240.0), (0.0, 1.0), 4.0)
+    assert app.speed_text(tr, belt) == "#7 v=30 mm/s"
+    assert app.speed_text(_track(), belt) == "#7 v=-- mm/s"
+
+
+def test_status_lines_show_view_warnings():
+    s = _sorter()
+    s.view_warnings = ["warning: gate 2 at 90 mm is outside the view (max 57 mm)"]
+    assert s.view_warnings[0] in app.status_lines(s, 30.0, False, Counter())

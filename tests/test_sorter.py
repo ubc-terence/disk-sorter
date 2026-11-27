@@ -8,7 +8,8 @@ from conftest import FPS, belt_axis, belt_frames, belt_layout, belt_travel, make
 from disk_sorter.classification import Classifier
 from disk_sorter.config import Config
 from disk_sorter.detection import detect
-from disk_sorter.sorter import Sorter
+from disk_sorter.calibration import BeltFrame
+from disk_sorter.sorter import Sorter, view_warnings
 
 CLASSES = ["yellow", "purple", "blue"]
 ROUTES = {"yellow": 1, "purple": 2}
@@ -318,3 +319,31 @@ def test_speed_lead_recovers_quickly_after_a_restart(taught, monkeypatch):
     k = int(0.35 * FPS)
     (restarted,) = [d for d in fed[(moving + k) / FPS] if d.gate == 1]
     assert restarted.v_mm_s >= 0.8 * mm_s
+
+
+def test_view_warnings_flag_gates_and_line_outside_the_frame():
+    cfg = Config()
+    tc, gc = cfg.tracking, cfg.gates
+    belt = BeltFrame((320.0, 240.0), (1.0, 0.0), 4.0)    # 80 mm from centre to edge
+    gc.positions_mm = [40.0, 62.0]
+    assert view_warnings(belt, (480, 640), tc, gc) == []
+    gc.positions_mm = [40.0, 90.0]                        # max = 80 - 12.3 - 5 = 62.7 mm
+    assert view_warnings(belt, (480, 640), tc, gc) == [
+        "warning: gate 2 at 90 mm is outside the view (max 63 mm)"]
+    tc.classify_mm = -70.0                                # min = -(80 - 12.3) = -67.7 mm
+    assert view_warnings(belt, (480, 640), tc, gc)[-1] == (
+        "warning: classify line at -70 mm is outside the view (min -68 mm)")
+    # Diagonal travel: the axis leaves through the bottom edge, 300 px = 75 mm away.
+    diag = BeltFrame((320.0, 240.0), (0.6, 0.8), 4.0)
+    tc.classify_mm, gc.positions_mm = -30.0, [40.0, 60.0]
+    assert view_warnings(diag, (480, 640), tc, gc) == [
+        "warning: gate 2 at 60 mm is outside the view (max 58 mm)"]
+
+
+def test_sorter_reports_view_warnings_once_locked(taught, cfg):
+    sorter = Sorter(cfg, taught, FakeOut())               # pinned: locked from the start
+    assert sorter.view_warnings == []
+    sorter.process(make_frame([]), 0.0)                   # 240 px / 3.245 px/mm = 74 mm
+    assert sorter.view_warnings == ["warning: gate 2 at 90 mm is outside the view (max 57 mm)"]
+    sorter.reset_learning()
+    assert sorter.view_warnings == []

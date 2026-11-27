@@ -12,7 +12,7 @@ import numpy as np
 
 from .calibration import BeltCalibration, BeltFrame
 from .classification import UNKNOWN, Classifier
-from .config import Config
+from .config import Config, GatesConfig, TrackingConfig
 from .detection import detect, in_radius_band
 from .gates import DiskState, gate_mask
 from .serial_out import SerialOut
@@ -23,6 +23,30 @@ DEFAULT_R_PX = 20   # match radius before anything is known about the disks
 # gets its full lead within ~0.3 s instead of waiting for the speed window to age out.
 LEAD_WINDOW_S = 0.3
 LEAD_MIN_SPAN_S = 0.2
+
+
+def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
+                  gcfg: GatesConfig) -> list[str]:
+    """Warnings for gates (with their hold) or a classify line the camera can't see.
+
+    The belt axis runs through the image centre, so the view reaches the same distance
+    upstream and downstream: to where the axis meets the frame edge."""
+    h, w = shape[0], shape[1]
+    ux, uy = belt.u
+    reach_px = min(w / 2 / abs(ux) if ux else float("inf"),
+                   h / 2 / abs(uy) if uy else float("inf"))
+    extent, r_mm = reach_px / belt.px_per_mm, tcfg.disk_diameter_mm / 2
+    out = []
+    max_gate = extent - r_mm - gcfg.hold_mm      # the disk must be seen until it has passed
+    for g, pos in enumerate(gcfg.positions_mm, 1):
+        if pos > max_gate:
+            out.append(f"warning: gate {g} at {pos:.0f} mm is outside the view "
+                       f"(max {max_gate:.0f} mm)")
+    min_line = -(extent - r_mm)                  # the disk must be seen whole before the line
+    if tcfg.classify_mm < min_line:
+        out.append(f"warning: classify line at {tcfg.classify_mm:.0f} mm is outside the "
+                   f"view (min {min_line:.0f} mm)")
+    return out
 
 
 @dataclass
@@ -43,26 +67,32 @@ class Sorter:
         self.tracker = CentroidTracker(cfg.tracking)
         self.teach_label: str | None = None   # when set, crossing disks are taught, not sorted
         self.detections = []
+        self.seen: list[Track] = []          # tracks detected in the latest frame
         self.belt: BeltFrame | None = None
         self.mask = 0
         self.conflicts: list[int] = []
+        self.view_warnings: list[str] = []   # gates / classify line outside the view
 
     def reset_learning(self):
         """Forget the learned scale/direction and every track (e.g. after a remount)."""
         self.calibration.reset()
         self.tracker.reset()
+        self.seen = []
         self.belt = None
         self.mask, self.conflicts = 0, []
+        self.view_warnings = []
 
-    def in_band(self, tr: Track) -> bool:
-        """True if the track is the learned disk size (always, until learned or if manual).
-
-        Only in-band tracks are classified and drive the gates; every moving track still
-        feeds learning, so a remount to a new height re-converges by itself."""
+    def in_band_radius(self, r: float) -> bool:
+        """True if r is the learned disk size (always, until learned or if manual)."""
         cal, dcfg = self.calibration, self.cfg.detection
         if dcfg.radius != "auto" or not cal.locked:
             return True
-        return in_radius_band(tr.radius, cal.radius_px, dcfg)
+        return in_radius_band(r, cal.radius_px, dcfg)
+
+    def in_band(self, tr: Track) -> bool:
+        """Only in-band tracks are classified and drive the gates; every moving track still
+        feeds learning, so a remount to a new height re-converges by itself."""
+        return self.in_band_radius(tr.radius)
 
     @staticmethod
     def lead_speed_mm_s(tr: Track, belt: BeltFrame) -> float | None:
@@ -91,6 +121,7 @@ class Sorter:
         for tr in seen:
             if tr.id not in known:
                 tr.seen_locked = cal.locked
+        self.seen = seen
         live = [tr for tr in seen if not tr.done]
 
         # Learn scale and direction from disks upstream of the first gate. The frame is
@@ -107,6 +138,7 @@ class Sorter:
                 cal.add(tr.radius, tr.displacement)
                 tr.contributed = True
         self.belt = belt = cal.frame(frame.shape)
+        self.view_warnings = view_warnings(belt, frame.shape, tc, gc) if belt else []
 
         events = []
         if belt is not None:

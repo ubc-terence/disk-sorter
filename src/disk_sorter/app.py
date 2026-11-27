@@ -63,6 +63,7 @@ def status_lines(sorter: Sorter, fps, serial_on, counts):
              "sorted: " + " ".join(f"{c}={counts[c]}" for c in [*classes, UNKNOWN])]
     if sorter.teach_label:
         lines.append(f"TEACH ON CROSSING: {sorter.teach_label} (t to change)")
+    lines += sorter.view_warnings
     return lines
 
 
@@ -97,15 +98,36 @@ def draw_belt(frame, sorter: Sorter):
               4 if is_open else 1)
 
 
+def label_text(sorter: Sorter, tr) -> tuple[str | None, str]:
+    """(label, text) for a tracked disk: its fixed label once classified (the one that
+    routes it), otherwise a live classification of this frame's colour."""
+    if tr.label is not None:
+        return tr.label, tr.label
+    if not sorter.in_band(tr):
+        return None, f"ignored r={tr.radii[-1]:.0f}"
+    label, d = sorter.classifier.classify(tr.labs[-1])
+    return label, label if d == float("inf") else f"{label} {d:.1f}"
+
+
+def speed_text(tr, belt) -> str:
+    """'#id v=NN mm/s': speed along the belt over the speed window."""
+    v = tr.velocity()
+    if v is None:
+        return f"#{tr.id} v=-- mm/s"
+    return f"#{tr.id} v={float(np.dot(v, belt.u)) / belt.px_per_mm:.0f} mm/s"
+
+
 def draw_disks(frame, sorter: Sorter, calibrate):
-    clf, belt = sorter.classifier, sorter.belt
-    for x, y, r, lab in sorter.detections:
-        label, d = clf.classify(lab)
-        colour = DRAW_BGR.get(label, (255, 255, 255))
+    belt = sorter.belt
+    for tr in sorter.seen:
+        x, y = (int(v) for v in tr.pos)
+        r, lab = int(tr.radii[-1]), tr.labs[-1]
+        label, text = label_text(sorter, tr)
+        colour = DRAW_BGR.get(label, (255, 255, 255) if label else (128, 128, 128))
         cv2.circle(frame, (x, y), r, colour, 2)
-        text = label if d == float("inf") else f"{label} {d:.1f}"
         if belt is not None:
             text += f" s={belt.s_mm(x, y):.0f} mm"
+            _text(frame, speed_text(tr, belt), (x - r, y - r - 24))
         _text(frame, text, (x - r, y - r - 6))
         if calibrate:
             _text(frame, f"r={r} L{lab[0]:.0f} a{lab[1]:+.0f} b{lab[2]:+.0f}",
@@ -129,6 +151,7 @@ def run(cfg: Config, calibrate=False, use_serial=True):
     sorter = Sorter(cfg, clf, out)
     cap = open_camera(cfg.camera)
     seen_conflicts: list[int] = []
+    shown_warnings: list[str] = []
     teach_cycle = [None] + list(ccfg.classes)
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
@@ -158,6 +181,10 @@ def run(cfg: Config, calibrate=False, use_serial=True):
                 if g not in seen_conflicts:
                     print(f"conflict at gate {g}")
             seen_conflicts = list(sorter.conflicts)
+            if sorter.view_warnings != shown_warnings:
+                for w in sorter.view_warnings:
+                    print(w)
+                shown_warnings = list(sorter.view_warnings)
             for line in out.poll():
                 print(f"board: {line}")
 
@@ -172,7 +199,8 @@ def run(cfg: Config, calibrate=False, use_serial=True):
                 break
             if ord("1") <= key < ord("1") + len(ccfg.classes):
                 label = ccfg.classes[key - ord("1")]
-                n = clf.teach([lab for *_, lab in sorter.detections], label)
+                n = clf.teach([lab for *_, r, lab in sorter.detections
+                               if sorter.in_band_radius(r)], label)
                 save()
                 print(f"taught {n} sample(s) as {label}")
             elif key == ord("t"):

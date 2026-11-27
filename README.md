@@ -31,7 +31,7 @@ cd ~/disk-sorter
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
-.venv/bin/pytest            # 68 tests on synthetic images and simulated belts
+.venv/bin/pytest            # 78 tests on synthetic images and simulated belts
 ```
 
 **Camera permission (macOS):** the first run triggers a permission prompt for your terminal app. If it was denied, enable it in **System Settings → Privacy & Security → Camera**, then restart the terminal. Until then, OpenCV prints `not authorized to capture video`.
@@ -124,8 +124,8 @@ Redo step 4 whenever you move a gate. Steps 1 to 3 only need a re-check after yo
 2. **Point the camera** roughly straight down so the disks look round, not oval. Make sure the classify line and **both gates are inside the frame**. The belt direction can be anything: it is learned.
 3. **Run `--calibrate`** and run some disks past. The overlay shows `LEARNING n/3`, then `locked r=… px/mm dir …°`. Check that the px/mm and direction look right.
    - If the learning picks the wrong radius or direction, pin them. For the radius, set `[detection] radius = "manual"` with `min_r` and `max_r`; the overlay's `suggest min_r=… max_r=…` line gives values. Set `min_dist` to about the disk diameter in pixels (2 × radius). For the direction, set `[tracking] direction` to `"down"`, `"up"`, `"left"`, `"right"` or an angle in degrees.
-4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A small shift from remounting the camera is tolerated.
-5. **Check the speed.** Run the belt: each tracked disk shows `#id NN mm/s`. Time a disk with a ruler and stopwatch to confirm the reading.
+4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A small shift from remounting the camera is tolerated. If a gate (plus room for the disk to pass) or the classify line falls outside the frame, the console and the overlay show a line like `warning: gate 2 at 90 mm is outside the view (max 74 mm)`.
+5. **Check the speed.** Run the belt: each tracked disk shows `#id v=NN mm/s` above its label: its speed along the belt over the last second. Time a disk with a ruler and stopwatch to confirm the reading.
 6. **Tune the timing on the real rig.**
    - If disks hit the gate's arm, it opened too late: increase `lead_s` or `latency_s`.
    - If disks slip past before the gate opens, decrease them.
@@ -169,9 +169,10 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 - Each track is classified once. If a disk is lost for longer than `max_missed_s`, or jumps further than `max_jump` (in disk diameters) from where it was predicted, it starts a new track. Raise `max_jump`, or improve the frame rate.
 - A disk first seen *past* the classify line is never classified, so it goes to the end bin. Keep the line well inside the frame.
 - The first ~3 disks after launch are for learning and go to the end bin. This is expected: wait for `locked`.
+- A disk outside the learned size (radius ± `radius_tol`) shows `ignored r=NN` and is not sorted. If every disk shows it, the camera height changed: learning catches up within about 8 disks, or press **r**.
 
 **Disks reach the wrong bin, or a gate hits the disk**
-- Check `[gates] positions_mm`. Hold a disk at each gate pivot and read `s=NN mm` again. Gates must be inside the camera frame.
+- Check `[gates] positions_mm`. Hold a disk at each gate pivot and read `s=NN mm` again. Gates must be inside the camera frame: watch for a `warning: gate … is outside the view` line.
 - If the gate swings too late or too early, tune `lead_s`, `latency_s`, `margin_mm` and `hold_mm`.
 - The `gates:` status line shows which gates the host wants open. Compare it with what the servos do.
 
