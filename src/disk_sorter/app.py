@@ -1,5 +1,4 @@
 """Live webcam loop: preview window, keyboard teaching and calibration overlay."""
-import dataclasses
 import time
 from collections import Counter
 
@@ -18,12 +17,13 @@ KEYS = """keys:
        selected class instead of being sorted (for teaching on a moving belt)
   u    undo last teach        c  clear all samples
   k    toggle calibration overlay
-  w    (calibration) toggle wide radius search, to find disks outside min_r/max_r
+  r    reset learned belt scale/direction (e.g. after moving the camera)
   p    print colour separation report
   q    quit"""
 
 DRAW_BGR = {"yellow": (0, 220, 255), "purple": (200, 60, 160), "blue": (255, 120, 0),
             UNKNOWN: (0, 0, 255)}
+ACROSS_MM = 60
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
@@ -41,45 +41,82 @@ def separation_lines(clf: Classifier):
     return lines
 
 
-def draw(frame, sorter: Sorter, calibrate, status):
-    h, w = frame.shape[:2]
-    tr = sorter.tracker
-    pos = int(tr.line_pixels(frame.shape))
-    if tr.axis == 1:
-        cv2.line(frame, (0, pos), (w, pos), (0, 255, 255), 1)
-    else:
-        cv2.line(frame, (pos, 0), (pos, h), (0, 255, 255), 1)
-    clf = sorter.classifier
+def gate_text(mask: int) -> str:
+    open_ = [str(g) for g in range(1, mask.bit_length() + 1) if mask >> (g - 1) & 1]
+    return "gates: " + (" ".join(open_) if open_ else "closed")
+
+
+def belt_text(sorter: Sorter) -> str:
+    cal = sorter.calibration
+    if not cal.locked:
+        n, need = cal.progress
+        return f"LEARNING {n}/{need}"
+    return f"locked r={cal.radius_px:.0f}px {sorter.belt.px_per_mm:.2f} px/mm dir {cal.angle_deg:.0f}\u00b0" \
+        if sorter.belt else f"locked r={cal.radius_px:.0f}px"
+
+
+def status_lines(sorter: Sorter, fps, serial_on, counts):
+    clf, classes = sorter.classifier, sorter.cfg.classification.classes
+    lines = [f"{fps:4.1f} fps  serial: {'on' if serial_on else 'off'}  samples: "
+             + " ".join(f"{c}={k}" for c, k in clf.counts().items()),
+             f"{belt_text(sorter)}  {gate_text(sorter.mask)}",
+             "sorted: " + " ".join(f"{c}={counts[c]}" for c in [*classes, UNKNOWN])]
+    if sorter.teach_label:
+        lines.append(f"TEACH ON CROSSING: {sorter.teach_label} (t to change)")
+    return lines
+
+
+def suggest_text(sorter: Sorter):
+    r = sorter.calibration.radius_px
+    if r is None:
+        return "suggest min_r/max_r: waiting for the belt to lock"
+    return f"suggest min_r={int(r * 0.8)} max_r={int(np.ceil(r * 1.2))}"
+
+
+def calibration_status(sorter: Sorter):
+    return [suggest_text(sorter)] + separation_lines(sorter.classifier)
+
+
+def _line(img, belt, s_mm, colour, thick):
+    a = tuple(int(v) for v in belt.point(s_mm, -ACROSS_MM))
+    b = tuple(int(v) for v in belt.point(s_mm, ACROSS_MM))
+    cv2.line(img, a, b, colour, thick)
+
+
+def draw_belt(frame, sorter: Sorter):
+    belt = sorter.belt
+    if belt is None:
+        return
+    c = tuple(int(v) for v in belt.centre)
+    cv2.arrowedLine(frame, c, tuple(int(v) for v in belt.point(60)), (255, 255, 0), 2,
+                    tipLength=0.2)
+    _line(frame, belt, sorter.cfg.tracking.classify_mm, (0, 255, 255), 1)
+    for g, pos in enumerate(sorter.cfg.gates.positions_mm, 1):
+        is_open = sorter.mask >> (g - 1) & 1
+        _line(frame, belt, pos, (0, 255, 0) if is_open else (160, 160, 160),
+              4 if is_open else 1)
+
+
+def draw_disks(frame, sorter: Sorter, calibrate):
+    clf, belt = sorter.classifier, sorter.belt
     for x, y, r, lab in sorter.detections:
         label, d = clf.classify(lab)
         colour = DRAW_BGR.get(label, (255, 255, 255))
         cv2.circle(frame, (x, y), r, colour, 2)
-        cv2.circle(frame, (x, y), max(1, int(r * sorter.cfg.detection.centre_frac)), colour, 1)
-        _text(frame, f"{label} {d:.1f}" if d != float("inf") else "untaught", (x - r, y - r - 6))
+        text = label if d == float("inf") else f"{label} {d:.1f}"
+        if belt is not None:
+            text += f" s={belt.s_mm(x, y):.0f} mm"
+        _text(frame, text, (x - r, y - r - 6))
         if calibrate:
             _text(frame, f"r={r} L{lab[0]:.0f} a{lab[1]:+.0f} b{lab[2]:+.0f}",
                   (x - r, y + r + 16), 0.45)
-    if calibrate:
-        for t in tr.tracks:
-            s = tr.speed_mm_s(t)
-            if s is not None:
-                x, y = map(int, t.pos)
-                _text(frame, f"#{t.id} {s:.0f} mm/s", (x - 30, y + 4), 0.45, (0, 255, 255))
+
+
+def draw(frame, sorter: Sorter, calibrate, status):
+    draw_belt(frame, sorter)
+    draw_disks(frame, sorter, calibrate)
     for i, line in enumerate(status):
         _text(frame, line, (8, 20 + 18 * i))
-
-
-def calibration_status(sorter: Sorter, wide):
-    radii = [r for _, _, r, _ in sorter.detections]
-    d = sorter.cfg.detection
-    lines = [f"radius limits {d.min_r}-{d.max_r} px" + ("  [WIDE SEARCH]" if wide else "")]
-    if radii:
-        r = float(np.median(radii))
-        lines.append(f"median r {r:.1f} px = {2 * r / sorter.cfg.tracking.disk_diameter_mm:.2f} px/mm"
-                     f"  suggest min_r={int(r * 0.8)} max_r={int(np.ceil(r * 1.2))}")
-    else:
-        lines.append("no disks found: press w for wide search, or lower param2")
-    return lines + separation_lines(sorter.classifier)
 
 
 def run(cfg: Config, calibrate=False, use_serial=True):
@@ -91,8 +128,7 @@ def run(cfg: Config, calibrate=False, use_serial=True):
     out = SerialOut(cfg.serial.port if use_serial else "", cfg.serial.baud, cfg.gates.heartbeat_s)
     sorter = Sorter(cfg, clf, out)
     cap = open_camera(cfg.camera)
-    normal_det = cfg.detection
-    wide = False
+    seen_conflicts: list[int] = []
     teach_cycle = [None] + list(ccfg.classes)
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
@@ -111,24 +147,23 @@ def run(cfg: Config, calibrate=False, use_serial=True):
             fps = 0.9 * fps + 0.1 / max(t - last_t, 1e-6)
             last_t = t
             for ev in sorter.process(frame, t):
-                speed = f"{ev.speed_mm_s:.0f} mm/s" if ev.speed_mm_s else "speed ?"
-                if ev.message is None:
+                if ev.taught:
                     save()
-                    print(f"disk #{ev.track.id}: taught as {ev.label} ({speed})")
+                    print(f"disk #{ev.track.id}: taught as {ev.label}")
                 else:
                     counts[ev.label] += 1
-                    print(f"disk #{ev.track.id}: {ev.label} d={ev.distance:.1f} {speed}"
-                          f" -> {ev.message.strip()}")
+                    dest = f"gate {ev.gate}" if ev.gate else "end bin"
+                    print(f"disk #{ev.track.id}: {ev.label} d={ev.distance:.1f} -> {dest}")
+            for g in sorter.conflicts:
+                if g not in seen_conflicts:
+                    print(f"conflict at gate {g}")
+            seen_conflicts = list(sorter.conflicts)
             for line in out.poll():
                 print(f"board: {line}")
 
-            status = [f"{fps:4.1f} fps  serial: {'on' if out.connected else 'off'}  samples: "
-                      + " ".join(f"{c}={k}" for c, k in clf.counts().items()),
-                      "sorted: " + " ".join(f"{c}={counts[c]}" for c in [*ccfg.classes, UNKNOWN])]
-            if sorter.teach_label:
-                status.append(f"TEACH ON CROSSING: {sorter.teach_label} (t to change)")
+            status = status_lines(sorter, fps, out.connected, counts)
             if calibrate:
-                status += calibration_status(sorter, wide)
+                status += calibration_status(sorter)
             draw(frame, sorter, calibrate, status)
             cv2.imshow("disk sorter", frame)
 
@@ -153,12 +188,9 @@ def run(cfg: Config, calibrate=False, use_serial=True):
                 print("cleared all samples")
             elif key == ord("k"):
                 calibrate = not calibrate
-            elif key == ord("w") and calibrate:
-                wide = not wide
-                h, w = frame.shape[:2]
-                cfg.detection = (dataclasses.replace(normal_det, min_r=5, max_r=min(h, w) // 4,
-                                                     min_dist=10) if wide else normal_det)
-                sorter.cfg = cfg
+            elif key == ord("r"):
+                sorter.reset_learning()
+                print("learning reset")
             elif key == ord("p"):
                 print("\n".join(separation_lines(clf)))
     finally:
