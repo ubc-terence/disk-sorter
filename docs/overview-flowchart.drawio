@@ -1,0 +1,132 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="disk-sorter-overview" name="How the sorter works">
+    <mxGraphModel dx="2295" dy="1498" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1120" pageHeight="1560" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;html=1;fontSize=22;align=left;verticalAlign=middle;" value="&lt;b&gt;How the disk sorter works&lt;/b&gt;" vertex="1">
+          <mxGeometry height="40" width="320" x="20" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="g1" parent="1" style="rounded=1;dashed=1;fillColor=none;strokeColor=#999999;html=1;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=2;fontColor=#777777;" value="On the laptop (camera + Python app)" vertex="1">
+          <mxGeometry height="1120" width="1080" x="20" y="90" as="geometry" />
+        </mxCell>
+        <mxCell id="g2" parent="1" style="rounded=1;dashed=1;fillColor=none;strokeColor=#999999;html=1;verticalAlign=top;align=left;spacingLeft=10;fontSize=13;fontStyle=2;fontColor=#777777;" value="On the ESP32 board (gate controller)" vertex="1">
+          <mxGeometry height="240" width="1080" x="20" y="1240" as="geometry" />
+        </mxCell>
+        <mxCell id="s0" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;arcSize=50;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;A disk rides along the conveyor belt&lt;/b&gt;&lt;br&gt;under the camera" vertex="1">
+          <mxGeometry height="60" width="300" x="360" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;1. Spot the disks&lt;/b&gt;&lt;br&gt;Find round shapes in each camera frame" vertex="1">
+          <mxGeometry height="80" width="300" x="360" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;2. Follow each disk&lt;/b&gt;&lt;br&gt;Track it from frame to frame,&lt;br&gt;so we know where it is and how fast it moves" vertex="1">
+          <mxGeometry height="90" width="300" x="360" y="230" as="geometry" />
+        </mxCell>
+        <mxCell id="q1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rhombus;fillColor=#fff2cc;strokeColor=#d6b656;" value="Does the app know the&lt;br&gt;camera’s height and angle yet?" vertex="1">
+          <mxGeometry height="120" width="320" x="350" y="350" as="geometry" />
+        </mxCell>
+        <mxCell id="l1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#f5f5f5;strokeColor=#999999;fontColor=#555555;" value="&lt;b&gt;Learn it from the disks&lt;/b&gt;&lt;br&gt;Disk size → mm scale&lt;br&gt;Travel → belt direction&lt;br&gt;(first 3 disks just go to the end bin)" vertex="1">
+          <mxGeometry height="100" width="300" x="740" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="q2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rhombus;fillColor=#fff2cc;strokeColor=#d6b656;" value="Has the camera been moved?&lt;br&gt;(recent disks don’t match)" vertex="1">
+          <mxGeometry height="120" width="320" x="350" y="500" as="geometry" />
+        </mxCell>
+        <mxCell id="l2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#f5f5f5;strokeColor=#999999;fontColor=#555555;" value="&lt;b&gt;Relearn, don’t sort&lt;/b&gt;&lt;br&gt;Disks go to the end bin until&lt;br&gt;the new view is learned" vertex="1">
+          <mxGeometry height="100" width="300" x="740" y="510" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;3. Read the colour&lt;/b&gt;&lt;br&gt;Once, at the colour line just before the gates,&lt;br&gt;compare with the colours you taught" vertex="1">
+          <mxGeometry height="90" width="300" x="360" y="650" as="geometry" />
+        </mxCell>
+        <mxCell id="q3" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rhombus;fillColor=#fff2cc;strokeColor=#d6b656;" value="Which colour?" vertex="1">
+          <mxGeometry height="100" width="240" x="390" y="770" as="geometry" />
+        </mxCell>
+        <mxCell id="b1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#ffe6cc;strokeColor=#d79b00;" value="&lt;b&gt;Yellow → gate 1&lt;/b&gt;" vertex="1">
+          <mxGeometry height="60" width="220" x="60" y="900" as="geometry" />
+        </mxCell>
+        <mxCell id="b2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#ffe6cc;strokeColor=#d79b00;" value="&lt;b&gt;Purple → gate 2&lt;/b&gt;" vertex="1">
+          <mxGeometry height="60" width="220" x="400" y="900" as="geometry" />
+        </mxCell>
+        <mxCell id="b3" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#ffe6cc;strokeColor=#d79b00;" value="&lt;b&gt;Anything else → end bin&lt;/b&gt;&lt;br&gt;(no gate opens)" vertex="1">
+          <mxGeometry height="70" width="260" x="760" y="895" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;4. Open the gate right on time&lt;/b&gt;&lt;br&gt;The camera watches the disk reach its gate,&lt;br&gt;so a slow or stopped belt still works" vertex="1">
+          <mxGeometry height="90" width="340" x="340" y="1000" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;5. Send the command&lt;/b&gt;&lt;br&gt;“Open gate 1 / 2 / none” over USB,&lt;br&gt;repeated every 0.2 s" vertex="1">
+          <mxGeometry height="80" width="300" x="360" y="1110" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#e1d5e7;strokeColor=#9673a6;" value="&lt;b&gt;6. Move the flaps&lt;/b&gt;&lt;br&gt;Servo swings the gate open to push the disk&lt;br&gt;into its bin, then back to rest" vertex="1">
+          <mxGeometry height="90" width="340" x="340" y="1280" as="geometry" />
+        </mxCell>
+        <mxCell id="safe" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;Safety&lt;/b&gt;&lt;br&gt;No message for 0.5 s&lt;br&gt;(laptop or cable lost)&lt;br&gt;→ all gates close" vertex="1">
+          <mxGeometry height="110" width="280" x="760" y="1270" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Set up once&lt;/b&gt;&lt;br&gt;• Teach each colour: hold a disk under the camera, press its number key&lt;br&gt;• Write each gate’s distance from the image centre in &lt;i&gt;config.toml&lt;/i&gt;" vertex="1">
+          <mxGeometry height="150" width="280" x="40" y="230" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Press r&lt;/b&gt; to restart learning&lt;br&gt;after moving the camera by hand" vertex="1">
+          <mxGeometry height="80" width="260" x="40" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="e0" edge="1" parent="1" source="s0" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s1" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="s1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s2" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="s2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="q1" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="q1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="l1" value="No">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="q1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="q2" value="Yes">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="l1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="s1" value="keep watching">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="q2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="l2" value="Yes">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="q2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s3" value="No">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="l2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=0.8;exitY=0;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" target="s1" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1060" y="510" />
+              <mxPoint x="1060" y="140" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="s3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="q3" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="q3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="b1" value="yellow">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" edge="1" parent="1" source="q3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="b2" value="purple">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="q3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="b3" value="other">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" edge="1" parent="1" source="b1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="s4" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="b2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s4" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e15" edge="1" parent="1" source="s4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s5" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="s5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;strokeColor=#9673a6;fontColor=#9673a6;dashed=1;" target="s6" value="USB cable">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e17" edge="1" parent="1" source="safe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;strokeColor=#b85450;fontColor=#b85450;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="s6" value="overrides">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
