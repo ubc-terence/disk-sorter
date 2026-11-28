@@ -71,6 +71,7 @@ class Sorter:
         self.belt: BeltFrame | None = None
         self.mask = 0
         self.conflicts: list[int] = []
+        self.settled = False                 # locked and recent disks agree with the lock
         self.view_warnings: list[str] = []   # gates / classify line outside the view
 
     def reset_learning(self):
@@ -79,6 +80,7 @@ class Sorter:
         self.tracker.reset()
         self.seen = []
         self.belt = None
+        self.settled = False
         self.mask, self.conflicts = 0, []
         self.view_warnings = []
 
@@ -129,7 +131,9 @@ class Sorter:
         # calibration as it stood, so contributions in this frame can't vet each other
         # (before lock every moving disk counts). A track outside the learned size band
         # counts wherever it is, because its s, measured with the old scale, is wrong.
-        belt = cal.frame(frame.shape)
+        # So does every moving disk while unsettled (just remounted): no gate opens then,
+        # so no disk is diverted, and the old frame can't tell upstream from downstream.
+        belt = cal.frame(frame.shape) if cal.settled else None
         learn_before = gc.positions_mm[0] - tc.disk_diameter_mm
         for tr in live:
             if tr.contributed or np.hypot(*tr.displacement) < 2 * tr.radius:
@@ -138,6 +142,9 @@ class Sorter:
                 cal.add(tr.radius, tr.displacement)
                 tr.contributed = True
         self.belt = belt = cal.frame(frame.shape)
+        # Unsettled: recent disks disagree with the lock (a remount), so positions in mm
+        # are wrong. Disks crossing the line now go unrouted to the end bin.
+        self.settled = settled = cal.settled
         self.view_warnings = view_warnings(belt, frame.shape, tc, gc) if belt else []
 
         events = []
@@ -147,7 +154,7 @@ class Sorter:
                 s = belt.s_mm(*tr.pos)
                 if not tr.classified and s >= tc.classify_mm:
                     tr.classified = True
-                    if (tr.seen_locked and self.in_band(tr)
+                    if (settled and tr.seen_locked and self.in_band(tr)
                             and belt.s_mm(*tr.first[1:]) < tc.classify_mm):
                         events.append(self._classify(tr))
                 if s - r_mm > gc.positions_mm[-1] + gc.hold_mm:
@@ -160,7 +167,7 @@ class Sorter:
                 v_mm_s = self.lead_speed_mm_s(tr, belt) or 0.0
                 disks.append(DiskState(belt.s_mm(*tr.pos), v_mm_s, r_mm,
                                        self.gate_of(tr.label)))
-            self.mask, self.conflicts = gate_mask(disks, gc)
+            self.mask, self.conflicts = gate_mask(disks, gc) if settled else (0, [])
         else:
             self.mask, self.conflicts = 0, []
         self.out.set_gates(self.mask, t)

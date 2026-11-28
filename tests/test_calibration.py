@@ -91,3 +91,71 @@ def test_reset():
     cal.reset()
     assert cal.locked is False
     assert cal.progress == (0, 3)
+
+
+# --- settled: recent disks agree with what is locked (fix for remount transitions) ---
+
+def test_settled_once_locked_with_agreeing_disks():
+    cal = make()
+    feed(cal, 2, 40, 90)
+    assert cal.settled is False          # not locked yet
+    feed(cal, 1, 40, 90)
+    assert cal.settled is True
+
+
+def test_remount_to_new_height_unsettles_until_the_lock_follows():
+    # Even window: the median sits halfway between old and new radius for a while.
+    cal = make()
+    feed(cal, 4, 30, 90)
+    feed(cal, 2, 46, 90)
+    assert cal.settled is False
+    feed(cal, 2, 46, 90)                 # 4 old + 4 new: median is a phantom 38
+    assert cal.radius_px == pytest.approx(38)
+    assert cal.settled is False
+    feed(cal, 1, 46, 90)                 # majority new: median is a real disk again
+    assert cal.radius_px == 46
+    assert cal.settled is True
+
+
+def test_rotation_only_remount_unsettles():
+    cal = make()
+    feed(cal, 5, 40, 90)
+    feed(cal, 2, 40, 60)                 # same height, rotated 30 degrees
+    assert cal.angle_deg == pytest.approx(90)
+    assert cal.settled is False
+    feed(cal, 4, 40, 60)                 # medoid moves once most of the window agrees
+    assert cal.angle_deg == pytest.approx(60)
+    assert cal.settled is True
+
+
+def test_small_height_change_inside_the_band_unsettles():
+    cal = make()
+    feed(cal, 5, 40, 90)
+    feed(cal, 2, 46, 90)                 # 15% bigger: still inside radius_tol 25%
+    assert cal.settled is False
+
+
+def test_one_odd_disk_does_not_unsettle():
+    cal = make()
+    feed(cal, 5, 40, 90)
+    cal.add(40, (0, -50))                # dragged backwards
+    assert cal.settled is True
+    feed(cal, 2, 40, 90)
+    cal.add(52, (0, 50))                 # one odd size
+    assert cal.settled is True
+
+
+def test_pinned_values_are_always_settled():
+    cal = BeltCalibration(
+        TrackingConfig(direction=30), DetectionConfig(radius="manual", min_r=30, max_r=50)
+    )
+    assert cal.settled is True
+    feed(cal, 3, 60, 200)
+    assert cal.settled is True
+
+
+def test_pinned_direction_still_checks_radius():
+    cal = make(direction="down")
+    feed(cal, 4, 30, 90)
+    feed(cal, 2, 46, 90)
+    assert cal.settled is False

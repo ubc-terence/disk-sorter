@@ -22,7 +22,7 @@ How it works:
 5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
 6. **Send.** The host sends `G<mask>` to the ESP32 whenever the mask changes, and again every 0.2 s as a heartbeat. The board only moves the servos.
 
-**Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera).
+**Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera). If the camera is moved mid-run (a new height, angle or both), the overlay shows `RELEARNING (not sorting)` as soon as most of the last 3 disks disagree with what was learned (radius off by more than 10%, or direction off by more than 15°). Until the learning follows the new disks, nothing is routed and disks go to the end bin. A belt stopped right after a remount relearns nothing, so press **r** once it runs again.
 
 ## Setup
 
@@ -169,6 +169,7 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 - Each track is classified once. If a disk is lost for longer than `max_missed_s`, or jumps further than `max_jump` (in disk diameters) from where it was predicted, it starts a new track. Raise `max_jump`, or improve the frame rate.
 - A disk first seen *past* the classify line is never classified, so it goes to the end bin. Keep the line well inside the frame.
 - The first ~3 disks after launch are for learning and go to the end bin. This is expected: wait for `locked`.
+- `RELEARNING (not sorting)` means recent disks don't match the learned size or direction, usually because the camera moved. It clears by itself after a few more disks. If it keeps flickering with the camera untouched, the disks' measured radius or travel direction is noisy.
 - A disk outside the learned size (radius ± `radius_tol`) shows `ignored r=NN` and is not sorted. If every disk shows it, the camera height changed: learning catches up within about 8 disks, or press **r**.
 
 **Disks reach the wrong bin, or a gate hits the disk**

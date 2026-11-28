@@ -10,10 +10,11 @@ from disk_sorter.config import Config
 from disk_sorter.sorter import Sorter
 
 
-def fake(locked, mask=0):
+def fake(locked, mask=0, settled=None):
     cal = SimpleNamespace(locked=locked, radius_px=40.0, angle_deg=90.0, progress=(1, 3))
     belt = SimpleNamespace(px_per_mm=3.24) if locked else None
-    return SimpleNamespace(calibration=cal, belt=belt, mask=mask)
+    return SimpleNamespace(calibration=cal, belt=belt, mask=mask,
+                           settled=locked if settled is None else settled)
 
 
 def test_unlocked_text():
@@ -23,6 +24,11 @@ def test_unlocked_text():
 def test_locked_text():
     t = app.belt_text(fake(True))
     assert "locked r=" in t and "px/mm" in t and "dir" in t
+
+
+def test_relearning_text():
+    t = app.belt_text(fake(True, settled=False))
+    assert t.startswith("RELEARNING") and "not sorting" in t
 
 
 def test_gate_text():

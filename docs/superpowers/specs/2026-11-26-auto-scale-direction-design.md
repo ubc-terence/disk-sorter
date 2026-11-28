@@ -97,6 +97,13 @@ vector of its net displacement. Rolling windows of the last 15 contributions: sc
 median radius, direction = normalised mean vector. Locked at ≥ 3 contributions. A remount
 mid-run re-converges in about 8 disks.
 
+**Settled** (added after review): locked, and most of the last `learn_min` contributions
+agree with the learned values (radius within 10%, direction within 15°). Right after a
+remount it is false, including while the median radius sits halfway between old and new
+size. While unsettled nothing is routed: no gate opens, and disks crossing the classify
+line go unrouted to the end bin; every moving disk feeds learning. The status line shows
+`RELEARNING (not sorting)`.
+
 ### Classification
 
 Each track accumulates its centre Lab colour only while upstream of the **classify line**

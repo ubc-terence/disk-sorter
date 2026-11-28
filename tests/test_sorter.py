@@ -359,3 +359,30 @@ def test_classification_uses_the_tracks_mean_lab(taught, monkeypatch):
     monkeypatch.setattr(Track, "mean_lab", property(lambda self: purple))
     ev = sorter._classify(tr)
     assert (ev.label, ev.gate, tr.label) == ("purple", 2, "purple")
+
+
+@pytest.mark.parametrize("n_old", [4, 5])
+def test_no_routing_while_relearning_after_a_remount(taught, n_old):
+    # Lock at r = 30 px (an even window too, whose median goes halfway), then lower the
+    # camera. Until the learned radius is a new-size disk, no gate may open and no disk
+    # may be routed: positions in mm are wrong at the old or a halfway scale.
+    sorter = make_sorter(taught)
+    r, angle = 30, 90
+    disks = lineup(["blue"] * n_old, r)
+    log = run(sorter, disks, angle, r, ppf(r), frames_until(disks, angle, r, ppf(r), 120))
+    t0 = len(log) / FPS
+    r2 = 45
+    new = lineup(["yellow"] * 12, r2)
+    events_seen = []
+    for i, (frame, t) in enumerate(belt_frames(new, angle, r2, ppf(r2),
+                                               frames_until(new, angle, r2, ppf(r2), 60))):
+        events = sorter.process(frame, t0 + t)
+        events_seen += events
+        rp = sorter.calibration.radius_px
+        right = rp is not None and abs(rp - r2) <= 2      # the phantom median is ~38
+        assert sorter.mask == 0 or right, f"frame {i}: gate open at radius_px={rp}"
+        for e in events:
+            assert e.gate is None or right, f"frame {i}: routed at radius_px={rp}"
+    assert sorter.calibration.settled
+    assert sorter.calibration.radius_px == pytest.approx(r2, abs=2)
+    assert any(e.gate == 1 for e in events_seen), "sorting never resumed"

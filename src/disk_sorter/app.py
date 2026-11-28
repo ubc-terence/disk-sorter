@@ -51,8 +51,10 @@ def belt_text(sorter: Sorter) -> str:
     if not cal.locked:
         n, need = cal.progress
         return f"LEARNING {n}/{need}"
-    return f"locked r={cal.radius_px:.0f}px {sorter.belt.px_per_mm:.2f} px/mm dir {cal.angle_deg:.0f}\u00b0" \
-        if sorter.belt else f"locked r={cal.radius_px:.0f}px"
+    text = (f"locked r={cal.radius_px:.0f}px {sorter.belt.px_per_mm:.2f} px/mm "
+            f"dir {cal.angle_deg:.0f}\u00b0" if sorter.belt else f"locked r={cal.radius_px:.0f}px")
+    # Recent disks disagree with the lock (a remount): nothing is routed until it follows.
+    return text if sorter.settled else "RELEARNING (not sorting) " + text.removeprefix("locked ")
 
 
 def status_lines(sorter: Sorter, fps, serial_on, counts):

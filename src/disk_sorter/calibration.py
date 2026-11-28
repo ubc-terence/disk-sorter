@@ -9,6 +9,10 @@ from statistics import median
 from .config import DetectionConfig, TrackingConfig
 
 _NAMED_ANGLES = {"right": 0.0, "down": 90.0, "left": 180.0, "up": 270.0}
+# A recent disk agrees with the lock if its radius is within this fraction of the learned
+# radius and its direction within this many degrees of the learned direction.
+AGREE_RADIUS_TOL = 0.10
+AGREE_ANGLE_DEG = 15.0
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,30 @@ class BeltCalibration:
             return None
         rad = math.radians(angle)
         return (math.cos(rad), math.sin(rad))
+
+    @property
+    def settled(self) -> bool:
+        """Locked, and most of the last learn_min disks agree with the learned values.
+
+        False right after a remount (new height, rotation, or both) until the learned
+        values have followed the new disks, including while the median radius sits
+        halfway between old and new size. Positions in mm are wrong then, so nothing
+        should be routed. One odd disk among the recent ones does not unsettle."""
+        if not self.locked:
+            return False
+        n = self._tcfg.learn_min
+        radii, angles = list(self._radii)[-n:], list(self._angles)[-n:]
+        if not radii:
+            return True                  # both values pinned, nothing learned yet
+        radius = None if self._pinned_radius is not None else self.radius_px
+        angle = None if self._pinned_angle is not None else math.radians(self.angle_deg)
+        tol = math.radians(AGREE_ANGLE_DEG)
+        disagree = sum(
+            (radius is not None and abs(r - radius) > AGREE_RADIUS_TOL * radius)
+            or (angle is not None and _angular_distance(a, angle) > tol)
+            for r, a in zip(radii, angles)
+        )
+        return 2 * disagree <= len(radii)
 
     @property
     def progress(self) -> tuple[int, int]:
