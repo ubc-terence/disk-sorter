@@ -97,3 +97,15 @@ def test_status_lines_show_view_warnings():
     s = _sorter()
     s.view_warnings = ["warning: gate 2 at 90 mm is outside the view (max 57 mm)"]
     assert s.view_warnings[0] in app.status_lines(s, 30.0, False, Counter())
+
+
+def test_text_shadow_lines_up_with_the_text():
+    """The dark outline must hug the light text along the whole string. (In OpenCV 5 a
+    thicker stroke also widens each glyph, so a thick shadow drifts right of the text.)"""
+    img = np.full((60, 600, 3), 128, np.uint8)
+    app._text(img, "#12 v=34 mm/s  yellow 4.2 s=-12 mm  LEARNING 2/3", (10, 40))
+    light = np.nonzero(img[..., 0] > 200)
+    dark = np.nonzero(img[..., 0] < 50)
+    assert light[1].size and dark[1].size
+    # the shadow may stick out by its own 1-2 px outline, not run on past the text
+    assert int(dark[1].max()) - int(light[1].max()) <= 2
