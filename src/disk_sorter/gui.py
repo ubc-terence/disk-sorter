@@ -30,6 +30,14 @@ def list_ports(pattern: str = "/dev/cu.usbmodem*") -> list[str]:
     return sorted(glob.glob(pattern))
 
 
+def pick_port(current: str, ports: list[str]) -> str:
+    """Keep the current port if it is still plugged in; otherwise take the first one
+    found. With nothing found, keep whatever was typed or saved."""
+    if not ports or current in ports:
+        return current
+    return ports[0]
+
+
 def _defaults(default_camera: int) -> dict:
     return {"camera": default_camera, "port": "", "no_board": False, "calibrate": False}
 
@@ -205,8 +213,11 @@ class Launcher:
     def refresh_ports(self):
         ports = list_ports()
         self.port_box["values"] = ports
-        if not self.port.get() and ports:
-            self.port.set(ports[0])
+        current, chosen = self.port.get().strip(), pick_port(self.port.get().strip(), ports)
+        if chosen != current:
+            if current:
+                self.append(f"board {current} not found; using {chosen}")
+            self.port.set(chosen)
 
     def settings(self) -> dict:
         return {"camera": int(self.camera.get()), "port": self.port.get().strip(),

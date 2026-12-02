@@ -115,3 +115,11 @@ def test_sorter_process_exits_on_its_own(tmp_path):
     assert not proc.running
     proc.send("p")         # no-op, no exception
     proc.stop()            # no-op, no exception
+
+
+def test_pick_port_replaces_missing_saved_port():
+    assert gui.pick_port("/dev/cu.usbmodem9", ["/dev/cu.usbmodem1"]) == "/dev/cu.usbmodem1"
+    assert gui.pick_port("", ["/dev/cu.usbmodem1", "/dev/cu.usbmodem2"]) == "/dev/cu.usbmodem1"
+    assert gui.pick_port("/dev/cu.usbmodem2",
+                         ["/dev/cu.usbmodem1", "/dev/cu.usbmodem2"]) == "/dev/cu.usbmodem2"
+    assert gui.pick_port("/dev/cu.usbmodem9", []) == "/dev/cu.usbmodem9"

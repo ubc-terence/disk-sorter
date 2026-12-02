@@ -120,3 +120,21 @@ def test_no_flags_keep_defaults(monkeypatch, tmp_path):
     cli.main(["--config", str(cfg_path)])
     assert seen["cfg"].serial.port == "/dev/cu.cfg"
     assert seen["kw"]["stdin_commands"] is False
+
+
+def test_sorter_survives_launcher_dying():
+    """stdin and stdout both close (launcher killed): later prints must not kill it."""
+    import subprocess
+    import sys
+    child = ("import sys, time\n"
+             "from disk_sorter import app\n"
+             "app.start_stdin_reader(on_eof=app.detach_output)\n"
+             "time.sleep(1.0)\n"
+             "for _ in range(200): print('disk sorted ' * 20)\n"
+             "sys.stderr.write('still here\\n')\n")
+    proc = subprocess.Popen([sys.executable, "-u", "-c", child], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc.stdin.close()
+    proc.stdout.close()
+    proc.stderr.close()
+    assert proc.wait(timeout=10) == 0

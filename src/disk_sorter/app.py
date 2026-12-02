@@ -1,4 +1,5 @@
 """Live webcam loop: preview window, keyboard teaching and calibration overlay."""
+import os
 import queue
 import sys
 import threading
@@ -158,6 +159,8 @@ def set_gate(sorter: Sorter, gate: int, config_path: str) -> str:
     Returns the message to print; refusals change nothing."""
     if not sorter.calibration.locked or sorter.belt is None:
         return "set gate: belt not locked yet"
+    if not sorter.settled:
+        return "set gate: belt not settled (camera moved? wait for it to relearn)"
     disks = [d for d in sorter.detections if sorter.in_band_radius(d[2])]
     if len(disks) != 1:
         return f"set gate: need exactly one disk in view (found {len(disks)})"
@@ -172,6 +175,8 @@ def set_gate(sorter: Sorter, gate: int, config_path: str) -> str:
         write_gate_positions(config_path, pos)
     except OSError as e:
         return f"set gate: could not save {config_path}: {e}"
+    except ValueError as e:
+        return f"set gate: {e} (edit it by hand: positions_mm = {pos})"
     sorter.cfg.gates.positions_mm[:] = pos
     return f"gate {gate} set to {s} mm (saved to {config_path})"
 
@@ -223,9 +228,18 @@ def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
     return False
 
 
-def start_stdin_reader(stream=None) -> queue.Queue:
+def detach_output():
+    """Send further prints to /dev/null. Used when the launcher that reads our output
+    has gone (stdin hit EOF): printing into its closed pipe would raise BrokenPipeError
+    and stop the sorter mid-run."""
+    devnull = open(os.devnull, "w")
+    sys.stdout = sys.stderr = devnull
+
+
+def start_stdin_reader(stream=None, on_eof=None) -> queue.Queue:
     """Read command lines from stream (default stdin) on a daemon thread. Each stripped,
-    non-empty line goes on the returned queue; the thread ends quietly at EOF."""
+    non-empty line goes on the returned queue; at EOF the thread calls on_eof (if given)
+    and ends quietly."""
     stream = sys.stdin if stream is None else stream
     q: queue.Queue = queue.Queue()
 
@@ -237,6 +251,8 @@ def start_stdin_reader(stream=None) -> queue.Queue:
                     q.put(line)
         except (OSError, ValueError):
             pass
+        if on_eof is not None:
+            on_eof()
 
     threading.Thread(target=read, daemon=True, name="stdin-commands").start()
     return q
@@ -255,7 +271,7 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
     seen_conflicts: list[int] = []
     shown_warnings: list[str] = []
     state = {"calibrate": calibrate, "pending_gate": False, "config_path": config_path}
-    commands = start_stdin_reader() if stdin_commands else None
+    commands = start_stdin_reader(on_eof=detach_output) if stdin_commands else None
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
     print(KEYS)

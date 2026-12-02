@@ -27,12 +27,13 @@ class FakeBelt:
         return x / 10
 
 
-def fake_sorter(disks_x=(), locked=True, in_band=lambda r: True):
+def fake_sorter(disks_x=(), locked=True, in_band=lambda r: True, settled=True):
     cfg = Config()
     cfg.gates.positions_mm = [40.0, 90.0]
     return SimpleNamespace(
         cfg=cfg,
         calibration=SimpleNamespace(locked=locked),
+        settled=settled,
         belt=FakeBelt() if locked else None,
         detections=[(x, 0, 40, (50.0, 0.0, 0.0)) for x in disks_x],
         in_band_radius=in_band)
@@ -156,3 +157,26 @@ def test_load_config_messages_unchanged(tmp_path):
     p.write_text("[gates]\npositions_mm = [-40.0, 40.0]\n")
     with pytest.raises(ValueError, match="downstream of the classify line"):
         load_config(p)
+
+
+def test_refuses_when_not_settled(cfg_file):
+    sorter = fake_sorter([500], settled=False)
+    assert "not settled" in app.set_gate(sorter, 1, str(cfg_file))
+    assert cfg_file.read_text() == CONFIG
+    assert sorter.cfg.gates.positions_mm == [40.0, 90.0]
+
+
+@pytest.mark.parametrize("gates", [
+    "[gates]\npositions_mm = [\n  40.0,\n  90.0,\n]\n",
+    "gates = { positions_mm = [40.0, 90.0] }\n",
+    '["gates"]\npositions_mm = [40.0, 90.0]\n',
+])
+def test_refuses_when_rewrite_would_break_config(tmp_path, gates):
+    p = tmp_path / "c.toml"
+    p.write_text(gates)
+    sorter = fake_sorter([500])
+    msg = app.set_gate(sorter, 1, str(p))
+    assert "edit it by hand" in msg
+    assert p.read_text() == gates
+    assert sorter.cfg.gates.positions_mm == [40.0, 90.0]
+    load_config(p)

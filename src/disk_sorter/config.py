@@ -1,6 +1,7 @@
 """Load config.toml into typed sections, falling back to defaults."""
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+import os
 import re
 import tomllib
 
@@ -110,7 +111,9 @@ _POSITIONS = re.compile(r"^(\s*positions_mm\s*=\s*)\[[^\]]*\](.*)$")
 def write_gate_positions(path: str | Path, pos: list[float]) -> None:
     """Rewrite only the [gates] positions_mm line of a TOML file, keeping its
     indentation, trailing comment and every other line. Adds the line (or the [gates]
-    section, or the file) if missing."""
+    section, or the file) if missing. Raises ValueError, leaving the file untouched, if
+    the result would not load with exactly these positions (a layout this simple
+    rewrite doesn't handle, such as a multi-line array or an inline table)."""
     path = Path(path)
     value = "[" + ", ".join(f"{float(v):.1f}" for v in pos) + "]"
     lines = path.read_text().splitlines(keepends=True) if path.exists() else []
@@ -136,7 +139,16 @@ def write_gate_positions(path: str | Path, pos: list[float]) -> None:
             if lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             lines += ["\n" if lines else "", "[gates]\n", new]
-    path.write_text("".join(lines))
+    text = "".join(lines)
+    try:
+        ok = tomllib.loads(text).get("gates", {}).get("positions_mm") == [float(v) for v in pos]
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if not ok:
+        raise ValueError(f"could not rewrite [gates] positions_mm in {path}")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 def load_config(path: str | Path | None = "config.toml") -> Config:
