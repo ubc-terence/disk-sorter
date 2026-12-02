@@ -10,7 +10,7 @@ import numpy as np
 
 from .camera import open_camera
 from .classification import UNKNOWN, Classifier
-from .config import Config
+from .config import Config, gate_positions_error, write_gate_positions
 from .serial_out import SerialOut
 from .sorter import Sorter
 
@@ -21,6 +21,7 @@ KEYS = """keys:
   u    undo last teach        c  clear all samples
   k    toggle calibration overlay
   r    reset learned belt scale/direction (e.g. after moving the camera)
+  g N  set gate N to the one disk held in view (saved to the config file)
   p    print colour separation report
   q    quit"""
 
@@ -146,9 +147,51 @@ def draw(frame, sorter: Sorter, calibrate, status):
         _text(frame, line, (8, 20 + 18 * i))
 
 
+def pending_gate_text(sorter: Sorter, state: dict) -> str | None:
+    if not state.get("pending_gate"):
+        return None
+    return f"SET GATE: press 1-{len(sorter.cfg.gates.positions_mm)}"
+
+
+def set_gate(sorter: Sorter, gate: int, config_path: str) -> str:
+    """Move gate `gate` to the one in-band disk now in view and save it to config_path.
+    Returns the message to print; refusals change nothing."""
+    if not sorter.calibration.locked or sorter.belt is None:
+        return "set gate: belt not locked yet"
+    disks = [d for d in sorter.detections if sorter.in_band_radius(d[2])]
+    if len(disks) != 1:
+        return f"set gate: need exactly one disk in view (found {len(disks)})"
+    x, y, *_ = disks[0]
+    s = round(sorter.belt.s_mm(x, y) * 2) / 2
+    pos = list(sorter.cfg.gates.positions_mm)
+    pos[gate - 1] = s
+    err = gate_positions_error(pos, sorter.cfg.tracking.classify_mm)
+    if err:
+        return f"set gate: {err}"
+    try:
+        write_gate_positions(config_path, pos)
+    except OSError as e:
+        return f"set gate: could not save {config_path}: {e}"
+    sorter.cfg.gates.positions_mm[:] = pos
+    return f"gate {gate} set to {s} mm (saved to {config_path})"
+
+
 def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
     """Act on one key (from the video window or a stdin line). Returns True to quit.
-    state holds "calibrate" (overlay on/off)."""
+    state holds "calibrate" (overlay on/off), "pending_gate" (after g) and
+    "config_path" (where set-gate saves)."""
+    if state.get("pending_gate"):
+        state["pending_gate"] = False
+        n = len(sorter.cfg.gates.positions_mm)
+        if "1" <= ch <= "9" and int(ch) <= n:
+            print(set_gate(sorter, int(ch), state.get("config_path", "config.toml")))
+        elif ch:
+            print("set gate: cancelled")
+        return False
+    if ch == "g":
+        state["pending_gate"] = True
+        print(pending_gate_text(sorter, state))
+        return False
     clf = sorter.classifier
     classes = sorter.cfg.classification.classes
     if ch == "q":
@@ -211,7 +254,7 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
     cap = open_camera(cfg.camera)
     seen_conflicts: list[int] = []
     shown_warnings: list[str] = []
-    state = {"calibrate": calibrate}
+    state = {"calibrate": calibrate, "pending_gate": False, "config_path": config_path}
     commands = start_stdin_reader() if stdin_commands else None
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
@@ -249,6 +292,8 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
                 print(f"board: {line}")
 
             status = status_lines(sorter, fps, out.connected, counts)
+            if pending_gate_text(sorter, state):
+                status.append(pending_gate_text(sorter, state))
             if state["calibrate"]:
                 status += calibration_status(sorter)
             draw(frame, sorter, state["calibrate"], status)
