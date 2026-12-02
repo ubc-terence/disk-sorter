@@ -16,8 +16,8 @@
         <mxCell id="s0" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;arcSize=50;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;A disk rides along the conveyor belt&lt;/b&gt;&lt;br&gt;under the camera" vertex="1">
           <mxGeometry height="60" width="300" x="360" y="20" as="geometry" />
         </mxCell>
-        <mxCell id="s1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;1. Spot the disks&lt;/b&gt;&lt;br&gt;Find round shapes in each camera frame" vertex="1">
-          <mxGeometry height="80" width="300" x="360" y="120" as="geometry" />
+        <mxCell id="s1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;1. Spot the disks&lt;/b&gt;&lt;br&gt;Find round shapes on the belt.&lt;br&gt;Skip the frame if a sleeve blocks the view" vertex="1">
+          <mxGeometry height="90" width="300" x="360" y="120" as="geometry" />
         </mxCell>
         <mxCell id="s2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;2. Follow each disk&lt;/b&gt;&lt;br&gt;Track it from frame to frame,&lt;br&gt;so we know where it is and how fast it moves" vertex="1">
           <mxGeometry height="90" width="300" x="360" y="230" as="geometry" />
@@ -61,13 +61,13 @@
         <mxCell id="safe" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;Safety&lt;/b&gt;&lt;br&gt;No message for 0.5 s&lt;br&gt;(laptop or cable lost)&lt;br&gt;→ all gates close" vertex="1">
           <mxGeometry height="110" width="280" x="760" y="1270" as="geometry" />
         </mxCell>
-        <mxCell id="n0" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;fillColor=#e8f5e9;strokeColor=#82b366;" value="&lt;b&gt;Start it&lt;/b&gt;&lt;br&gt;Double-click &lt;i&gt;Disk Sorter.command&lt;/i&gt;, pick the camera and board, click &lt;i&gt;Start&lt;/i&gt;. The launcher’s buttons do what the keys do." vertex="1">
+        <mxCell id="n0" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;fillColor=#e8f5e9;strokeColor=#82b366;" value="&lt;b&gt;Start it&lt;/b&gt;&lt;br&gt;Double-click &lt;i&gt;Disk Sorter.command&lt;/i&gt; (&lt;i&gt;.bat&lt;/i&gt; on Windows), pick the camera and board, click &lt;i&gt;Start&lt;/i&gt;. The launcher’s buttons do what the keys do." vertex="1">
           <mxGeometry height="105" width="280" x="40" y="120" as="geometry" />
         </mxCell>
-        <mxCell id="n1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Set up once&lt;/b&gt;&lt;br&gt;• Teach each colour: hold disks of one colour under the camera, click its &lt;i&gt;Teach&lt;/i&gt; button (or press its number key)&lt;br&gt;• Set each gate: hold one disk at the gate, click &lt;i&gt;Set gate 1 / 2 here&lt;/i&gt; (saved to &lt;i&gt;config.toml&lt;/i&gt;)" vertex="1">
+        <mxCell id="n1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Set up once&lt;/b&gt;&lt;br&gt;• Mark the belt: set &lt;i&gt;region&lt;/i&gt; in &lt;i&gt;config.toml&lt;/i&gt;, so nothing beside it is searched&lt;br&gt;• Teach each colour: hold disks of one colour under the camera, click its &lt;i&gt;Teach&lt;/i&gt; button (or press its number key)&lt;br&gt;• Set each gate: hold one disk at the gate, click &lt;i&gt;Set gate 1 / 2 here&lt;/i&gt; (saved to &lt;i&gt;config.toml&lt;/i&gt;)" vertex="1">
           <mxGeometry height="190" width="280" x="40" y="235" as="geometry" />
         </mxCell>
-        <mxCell id="n2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Click Relearn belt&lt;/b&gt; (or press r)&lt;br&gt;to restart learning after&lt;br&gt;moving the camera by hand" vertex="1">
+        <mxCell id="n2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;shape=note;size=16;align=left;fillColor=#fffde7;strokeColor=#c9b458;fontSize=13;" value="&lt;b&gt;Click Relearn belt&lt;/b&gt; (or press r)&lt;br&gt;to restart learning after moving the camera by hand. Set &lt;i&gt;region&lt;/i&gt; again too" vertex="1">
           <mxGeometry height="90" width="260" x="40" y="520" as="geometry" />
         </mxCell>
         <mxCell id="e0" edge="1" parent="1" source="s0" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=13;strokeWidth=2;" target="s1" value="">
@@ -98,7 +98,7 @@
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="1060" y="510" />
-              <mxPoint x="1060" y="140" />
+              <mxPoint x="1060" y="142.5" />
             </Array>
           </mxGeometry>
         </mxCell>
