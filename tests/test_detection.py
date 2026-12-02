@@ -1,9 +1,10 @@
 import cv2
 import numpy as np
+import pytest
 
 from conftest import R, make_frame
-from disk_sorter.config import Config
-from disk_sorter.detection import centre_lab, detect, detect_circles, to_lab
+from disk_sorter.config import Config, load_config
+from disk_sorter.detection import ViewTooBusy, centre_lab, detect, detect_circles, to_lab
 
 
 def test_finds_each_disk_at_its_position(cfg):
@@ -170,3 +171,58 @@ def test_rim_check_can_be_switched_off():
     c.detection.radius = "auto"
     c.detection.min_rim = 0.0
     assert len(detect_circles(brick_wall(), c.detection)) > 10
+
+
+def test_region_ignores_everything_outside_and_keeps_frame_coordinates(cfg):
+    frame = make_frame([(100, 240, "blue"), (320, 120, "yellow"), (540, 300, "purple")])
+    cfg.detection.region = [200, 60, 440, 480]
+    (x, y, r, lab), = detect(frame, cfg.detection)
+    assert abs(x - 320) <= 3 and abs(y - 120) <= 3 and abs(r - R) <= 4
+    assert lab[2] > 40                          # sampled on the yellow disk, not beside it
+
+
+def test_region_past_the_frame_edge_is_clipped(cfg):
+    cfg.detection.region = [200, 0, 5000, 5000]
+    (x, *_), = detect(make_frame([(320, 240, "yellow")]), cfg.detection)
+    assert abs(x - 320) <= 3
+
+
+def test_region_outside_the_frame_is_an_error(cfg):
+    cfg.detection.region = [2000, 0, 2500, 400]
+    with pytest.raises(ValueError, match="outside the camera image"):
+        detect(make_frame([]), cfg.detection)
+
+
+@pytest.mark.parametrize("region", ["[1, 2, 3]", "[300, 0, 200, 400]", "[-5, 0, 200, 400]",
+                                    "[0.5, 0, 200, 400]", '"belt"'])
+def test_bad_region_is_refused_at_load(tmp_path, region):
+    p = tmp_path / "c.toml"
+    p.write_text(f"[detection]\nregion = {region}\n")
+    with pytest.raises(ValueError, match="region"):
+        load_config(p)
+
+
+def test_region_loads(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text("[detection]\nregion = [315, 0, 985, 720]\n")
+    assert load_config(p).detection.region == [315, 0, 985, 720]
+    assert Config().detection.region == []
+
+
+def texture(size=(480, 640), cell=6, seed=0):
+    """A coarse random texture, like a knitted sleeve filling the view."""
+    h, w = size
+    g = np.random.default_rng(seed).integers(0, 255, (h // cell, w // cell), np.uint8)
+    g = cv2.resize(g, (w, h), interpolation=cv2.INTER_NEAREST)
+    return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+
+
+def test_textured_view_is_refused_before_the_slow_search(cfg, monkeypatch):
+    monkeypatch.setattr(cv2, "HoughCircles", lambda *a, **k: pytest.fail("searched"))
+    with pytest.raises(ViewTooBusy):
+        detect(texture(), cfg.detection)
+
+
+def test_crowded_belt_is_not_too_busy(cfg):
+    disks = [(x, y, "yellow") for x in range(60, 640, 100) for y in range(60, 480, 100)]
+    assert len(detect(make_frame(disks), cfg.detection)) == len(disks)

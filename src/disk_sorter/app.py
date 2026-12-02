@@ -78,6 +78,8 @@ def status_lines(sorter: Sorter, fps, serial_on, counts):
              "sorted: " + " ".join(f"{c}={counts[c]}" for c in [*classes, UNKNOWN])]
     if sorter.teach_label:
         lines.append(f"TEACH ON CROSSING: {sorter.teach_label} (t to change)")
+    if sorter.view_busy:
+        lines.append("VIEW BLOCKED OR TOO BUSY: not looking for disks")
     lines += sorter.view_warnings
     return lines
 

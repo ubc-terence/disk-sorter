@@ -207,6 +207,12 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 **`conflict at gate N` in the console**
 - Two disks are near gate N at once, and one of them wants that gate and the other doesn't, so one disk is misrouted. Space the disks out at the feeder, or slow the belt.
 
+**Low frame rate, or false circles beside the belt**
+- Set `[detection] region` in `config.toml` to the belt, as `[x0, y0, x1, y1]` pixels. Anything outside it is ignored. Set it again after moving the camera. If the camera image is smaller than expected, the sorter stops with `region … is outside the camera image`.
+
+**`VIEW BLOCKED OR TOO BUSY`**
+- More than 5% of the view is edges, usually a sleeve or hand close to the camera. Searching such a frame for circles can take seconds, so it is skipped and no disks are found in it. If it shows all the time, set `region` to the belt.
+
 **The video freezes for a moment**
 - Any frame that takes over 0.5 s prints a `stall at …` line in the launcher log, naming the slowest step: `camera` (waiting for the camera), `detect`, `output` (printing, board), `display` (drawing, showing), `window` (macOS/Windows window events) or `commands`. The line appears once the freeze is over. If the screen froze but no line appears, the sorter's loop kept running and the freeze was elsewhere.
 

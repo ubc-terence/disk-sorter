@@ -35,6 +35,7 @@ class DetectionConfig:
     channel: str = "gray"
     centre_frac: float = 0.5
     min_rim: float = 0.5
+    region: list[int] = field(default_factory=list)   # [x0, y0, x1, y1] px; empty = all
 
 
 @dataclass
@@ -195,6 +196,11 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
                              f"{len(pos)} gate position(s) are set")
     if not 0.0 <= cfg.detection.min_rim <= 1.0:
         raise ValueError("[detection] min_rim must be between 0 and 1")
+    g = cfg.detection.region
+    if g != [] and not (isinstance(g, list) and len(g) == 4 and all(type(v) is int for v in g)
+                        and 0 <= g[0] < g[2] and 0 <= g[1] < g[3]):
+        raise ValueError("[detection] region must be [] or [x0, y0, x1, y1] in whole pixels, "
+                         f"with x0 < x1 and y0 < y1, got {g!r}")
     if cfg.detection.channel not in ("gray", "chroma"):
         raise ValueError("[detection] channel must be gray or chroma")
     return cfg
