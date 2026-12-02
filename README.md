@@ -111,10 +111,26 @@ Set `[serial] port` in `config.toml` to the board's port. Run `ls /dev/cu.usbmod
 | u / c | undo the last teach / clear all samples                                             |
 | k     | toggle the calibration overlay                                                      |
 | r     | reset the learned belt scale and direction (restarts learning)                      |
+| g N   | set gate N to the one disk held in view (saved to `config.toml`)                     |
 | p     | print the colour separation report                                                  |
 | q     | quit                                                                                |
 
 Samples are saved to `samples.json` after every change and loaded at startup.
+
+### Launcher
+
+Double-click **`Disk Sorter.command`** in Finder, or run `.venv/bin/python -m disk_sorter.gui`.
+Pick the camera (**Preview cameras** saves and opens a snapshot from each), the board port
+(or tick **No board**), then **Start**. The video still opens in its own window and the
+keys there still work; the launcher's buttons send the same commands and its log shows
+the sorter's output. **Stop** (or closing the launcher) quits the sorter. Your choices are
+remembered in `.launcher.json`.
+
+**Set gate N here** (or `g` then the gate number in the video window): once the belt is
+locked, hold one disk at that gate's pivot and click. The gate moves to the disk at once
+and only the `positions_mm` line in `config.toml` is rewritten. It refuses, with the
+reason in the log, if the belt isn't locked, there isn't exactly one disk in view, or the
+gates would be out of order or upstream of the classify line.
 
 ## Calibrating
 

@@ -1,6 +1,8 @@
 """Load config.toml into typed sections, falling back to defaults."""
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+import os
+import re
 import tomllib
 
 
@@ -90,6 +92,65 @@ def _section(cls, values: dict, name: str):
     return cls(**values)
 
 
+def gate_positions_error(pos: list[float], classify_mm: float) -> str | None:
+    """Why these gate positions are invalid, or None if they are fine."""
+    if not pos:
+        return "[gates] positions_mm must list at least one gate"
+    if any(b <= a for a, b in zip(pos, pos[1:])):
+        return f"[gates] positions_mm must be strictly ascending (gate 1 first), got {pos}"
+    if pos[0] <= classify_mm:
+        return (f"[gates] positions_mm: gate 1 at {pos[0]} mm must be downstream "
+                f"of the classify line ([tracking] classify_mm = {classify_mm})")
+    return None
+
+
+_SECTION = re.compile(r"^\s*\[([^\]]+)\]")
+_POSITIONS = re.compile(r"^(\s*positions_mm\s*=\s*)\[[^\]]*\](.*)$")
+
+
+def write_gate_positions(path: str | Path, pos: list[float]) -> None:
+    """Rewrite only the [gates] positions_mm line of a TOML file, keeping its
+    indentation, trailing comment and every other line. Adds the line (or the [gates]
+    section, or the file) if missing. Raises ValueError, leaving the file untouched, if
+    the result would not load with exactly these positions (a layout this simple
+    rewrite doesn't handle, such as a multi-line array or an inline table)."""
+    path = Path(path)
+    value = "[" + ", ".join(f"{float(v):.1f}" for v in pos) + "]"
+    lines = path.read_text().splitlines(keepends=True) if path.exists() else []
+    section, header = None, None
+    for i, line in enumerate(lines):
+        m = _SECTION.match(line)
+        if m:
+            section = m.group(1).strip()
+            if section == "gates":
+                header = i
+            continue
+        if section == "gates":
+            m = _POSITIONS.match(line.rstrip("\r\n"))
+            if m:
+                end = line[len(line.rstrip("\r\n")):]
+                lines[i] = f"{m.group(1)}{value}{m.group(2)}{end}"
+                break
+    else:
+        new = f"positions_mm = {value}\n"
+        if header is not None:
+            lines.insert(header + 1, new)
+        else:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines += ["\n" if lines else "", "[gates]\n", new]
+    text = "".join(lines)
+    try:
+        ok = tomllib.loads(text).get("gates", {}).get("positions_mm") == [float(v) for v in pos]
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if not ok:
+        raise ValueError(f"could not rewrite [gates] positions_mm in {path}")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 def load_config(path: str | Path | None = "config.toml") -> Config:
     """Read a TOML config. A missing file gives the defaults, with a warning."""
     if path is None:
@@ -116,15 +177,9 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
     if cfg.detection.radius not in ("auto", "manual"):
         raise ValueError("[detection] radius must be auto or manual")
     pos = cfg.gates.positions_mm
-    if not pos:
-        raise ValueError("[gates] positions_mm must list at least one gate")
-    if any(b <= a for a, b in zip(pos, pos[1:])):
-        raise ValueError(f"[gates] positions_mm must be strictly ascending (gate 1 first), "
-                         f"got {pos}")
-    if pos[0] <= cfg.tracking.classify_mm:
-        raise ValueError(f"[gates] positions_mm: gate 1 at {pos[0]} mm must be downstream "
-                         f"of the classify line ([tracking] classify_mm = "
-                         f"{cfg.tracking.classify_mm})")
+    err = gate_positions_error(pos, cfg.tracking.classify_mm)
+    if err:
+        raise ValueError(err)
     if cfg.tracking.learn_min > cfg.tracking.learn_window:
         raise ValueError(f"[tracking] learn_min ({cfg.tracking.learn_min}) must not exceed "
                          f"learn_window ({cfg.tracking.learn_window})")

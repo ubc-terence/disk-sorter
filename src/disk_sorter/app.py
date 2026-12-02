@@ -1,4 +1,8 @@
 """Live webcam loop: preview window, keyboard teaching and calibration overlay."""
+import os
+import queue
+import sys
+import threading
 import time
 from collections import Counter
 
@@ -7,7 +11,7 @@ import numpy as np
 
 from .camera import open_camera
 from .classification import UNKNOWN, Classifier
-from .config import Config
+from .config import Config, gate_positions_error, write_gate_positions
 from .serial_out import SerialOut
 from .sorter import Sorter
 
@@ -18,6 +22,7 @@ KEYS = """keys:
   u    undo last teach        c  clear all samples
   k    toggle calibration overlay
   r    reset learned belt scale/direction (e.g. after moving the camera)
+  g N  set gate N to the one disk held in view (saved to the config file)
   p    print colour separation report
   q    quit"""
 
@@ -143,7 +148,118 @@ def draw(frame, sorter: Sorter, calibrate, status):
         _text(frame, line, (8, 20 + 18 * i))
 
 
-def run(cfg: Config, calibrate=False, use_serial=True):
+def pending_gate_text(sorter: Sorter, state: dict) -> str | None:
+    if not state.get("pending_gate"):
+        return None
+    return f"SET GATE: press 1-{len(sorter.cfg.gates.positions_mm)}"
+
+
+def set_gate(sorter: Sorter, gate: int, config_path: str) -> str:
+    """Move gate `gate` to the one in-band disk now in view and save it to config_path.
+    Returns the message to print; refusals change nothing."""
+    if not sorter.calibration.locked or sorter.belt is None:
+        return "set gate: belt not locked yet"
+    if not sorter.settled:
+        return "set gate: belt not settled (camera moved? wait for it to relearn)"
+    disks = [d for d in sorter.detections if sorter.in_band_radius(d[2])]
+    if len(disks) != 1:
+        return f"set gate: need exactly one disk in view (found {len(disks)})"
+    x, y, *_ = disks[0]
+    s = round(sorter.belt.s_mm(x, y) * 2) / 2
+    pos = list(sorter.cfg.gates.positions_mm)
+    pos[gate - 1] = s
+    err = gate_positions_error(pos, sorter.cfg.tracking.classify_mm)
+    if err:
+        return f"set gate: {err}"
+    try:
+        write_gate_positions(config_path, pos)
+    except OSError as e:
+        return f"set gate: could not save {config_path}: {e}"
+    except ValueError as e:
+        return f"set gate: {e} (edit it by hand: positions_mm = {pos})"
+    sorter.cfg.gates.positions_mm[:] = pos
+    return f"gate {gate} set to {s} mm (saved to {config_path})"
+
+
+def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
+    """Act on one key (from the video window or a stdin line). Returns True to quit.
+    state holds "calibrate" (overlay on/off), "pending_gate" (after g) and
+    "config_path" (where set-gate saves)."""
+    if state.get("pending_gate"):
+        state["pending_gate"] = False
+        n = len(sorter.cfg.gates.positions_mm)
+        if "1" <= ch <= "9" and int(ch) <= n:
+            print(set_gate(sorter, int(ch), state.get("config_path", "config.toml")))
+        elif ch:
+            print("set gate: cancelled")
+        return False
+    if ch == "g":
+        state["pending_gate"] = True
+        print(pending_gate_text(sorter, state))
+        return False
+    clf = sorter.classifier
+    classes = sorter.cfg.classification.classes
+    if ch == "q":
+        return True
+    if "1" <= ch <= "9" and int(ch) <= len(classes):
+        label = classes[int(ch) - 1]
+        n = clf.teach([lab for *_, r, lab in sorter.detections
+                       if sorter.in_band_radius(r)], label)
+        save()
+        print(f"taught {n} sample(s) as {label}")
+    elif ch == "t":
+        cycle = [None] + list(classes)
+        sorter.teach_label = cycle[(cycle.index(sorter.teach_label) + 1) % len(cycle)]
+        print(f"teach on crossing: {sorter.teach_label or 'off'}")
+    elif ch == "u":
+        print(f"removed {clf.undo()} sample(s)")
+        save()
+    elif ch == "c":
+        clf.clear()
+        save()
+        print("cleared all samples")
+    elif ch == "k":
+        state["calibrate"] = not state["calibrate"]
+    elif ch == "r":
+        sorter.reset_learning()
+        print("learning reset")
+    elif ch == "p":
+        print("\n".join(separation_lines(clf)))
+    return False
+
+
+def detach_output():
+    """Send further prints to /dev/null. Used when the launcher that reads our output
+    has gone (stdin hit EOF): printing into its closed pipe would raise BrokenPipeError
+    and stop the sorter mid-run."""
+    devnull = open(os.devnull, "w")
+    sys.stdout = sys.stderr = devnull
+
+
+def start_stdin_reader(stream=None, on_eof=None) -> queue.Queue:
+    """Read command lines from stream (default stdin) on a daemon thread. Each stripped,
+    non-empty line goes on the returned queue; at EOF the thread calls on_eof (if given)
+    and ends quietly."""
+    stream = sys.stdin if stream is None else stream
+    q: queue.Queue = queue.Queue()
+
+    def read():
+        try:
+            for line in stream:
+                line = line.strip()
+                if line:
+                    q.put(line)
+        except (OSError, ValueError):
+            pass
+        if on_eof is not None:
+            on_eof()
+
+    threading.Thread(target=read, daemon=True, name="stdin-commands").start()
+    return q
+
+
+def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
+        config_path="config.toml"):
     ccfg = cfg.classification
     clf = Classifier(ccfg.classes, ccfg.l_weight, ccfg.ab_weight, ccfg.unknown_threshold)
     n = clf.load(ccfg.samples_file)
@@ -154,7 +270,8 @@ def run(cfg: Config, calibrate=False, use_serial=True):
     cap = open_camera(cfg.camera)
     seen_conflicts: list[int] = []
     shown_warnings: list[str] = []
-    teach_cycle = [None] + list(ccfg.classes)
+    state = {"calibrate": calibrate, "pending_gate": False, "config_path": config_path}
+    commands = start_stdin_reader(on_eof=detach_output) if stdin_commands else None
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
     print(KEYS)
@@ -191,38 +308,19 @@ def run(cfg: Config, calibrate=False, use_serial=True):
                 print(f"board: {line}")
 
             status = status_lines(sorter, fps, out.connected, counts)
-            if calibrate:
+            if pending_gate_text(sorter, state):
+                status.append(pending_gate_text(sorter, state))
+            if state["calibrate"]:
                 status += calibration_status(sorter)
-            draw(frame, sorter, calibrate, status)
+            draw(frame, sorter, state["calibrate"], status)
             cv2.imshow("disk sorter", frame)
 
             key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
+            keys = chr(key) if key != 0xFF else ""
+            while commands is not None and not commands.empty():
+                keys += commands.get_nowait()
+            if any(handle_command(ch, sorter, state, save) for ch in keys):
                 break
-            if ord("1") <= key < ord("1") + len(ccfg.classes):
-                label = ccfg.classes[key - ord("1")]
-                n = clf.teach([lab for *_, r, lab in sorter.detections
-                               if sorter.in_band_radius(r)], label)
-                save()
-                print(f"taught {n} sample(s) as {label}")
-            elif key == ord("t"):
-                sorter.teach_label = teach_cycle[(teach_cycle.index(sorter.teach_label) + 1)
-                                                 % len(teach_cycle)]
-                print(f"teach on crossing: {sorter.teach_label or 'off'}")
-            elif key == ord("u"):
-                print(f"removed {clf.undo()} sample(s)")
-                save()
-            elif key == ord("c"):
-                clf.clear()
-                save()
-                print("cleared all samples")
-            elif key == ord("k"):
-                calibrate = not calibrate
-            elif key == ord("r"):
-                sorter.reset_learning()
-                print("learning reset")
-            elif key == ord("p"):
-                print("\n".join(separation_lines(clf)))
     finally:
         cap.release()
         out.close()
