@@ -1,4 +1,7 @@
 """Live webcam loop: preview window, keyboard teaching and calibration overlay."""
+import queue
+import sys
+import threading
 import time
 from collections import Counter
 
@@ -143,7 +146,61 @@ def draw(frame, sorter: Sorter, calibrate, status):
         _text(frame, line, (8, 20 + 18 * i))
 
 
-def run(cfg: Config, calibrate=False, use_serial=True):
+def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
+    """Act on one key (from the video window or a stdin line). Returns True to quit.
+    state holds "calibrate" (overlay on/off)."""
+    clf = sorter.classifier
+    classes = sorter.cfg.classification.classes
+    if ch == "q":
+        return True
+    if "1" <= ch <= "9" and int(ch) <= len(classes):
+        label = classes[int(ch) - 1]
+        n = clf.teach([lab for *_, r, lab in sorter.detections
+                       if sorter.in_band_radius(r)], label)
+        save()
+        print(f"taught {n} sample(s) as {label}")
+    elif ch == "t":
+        cycle = [None] + list(classes)
+        sorter.teach_label = cycle[(cycle.index(sorter.teach_label) + 1) % len(cycle)]
+        print(f"teach on crossing: {sorter.teach_label or 'off'}")
+    elif ch == "u":
+        print(f"removed {clf.undo()} sample(s)")
+        save()
+    elif ch == "c":
+        clf.clear()
+        save()
+        print("cleared all samples")
+    elif ch == "k":
+        state["calibrate"] = not state["calibrate"]
+    elif ch == "r":
+        sorter.reset_learning()
+        print("learning reset")
+    elif ch == "p":
+        print("\n".join(separation_lines(clf)))
+    return False
+
+
+def start_stdin_reader(stream=None) -> queue.Queue:
+    """Read command lines from stream (default stdin) on a daemon thread. Each stripped,
+    non-empty line goes on the returned queue; the thread ends quietly at EOF."""
+    stream = sys.stdin if stream is None else stream
+    q: queue.Queue = queue.Queue()
+
+    def read():
+        try:
+            for line in stream:
+                line = line.strip()
+                if line:
+                    q.put(line)
+        except (OSError, ValueError):
+            pass
+
+    threading.Thread(target=read, daemon=True, name="stdin-commands").start()
+    return q
+
+
+def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
+        config_path="config.toml"):
     ccfg = cfg.classification
     clf = Classifier(ccfg.classes, ccfg.l_weight, ccfg.ab_weight, ccfg.unknown_threshold)
     n = clf.load(ccfg.samples_file)
@@ -154,7 +211,8 @@ def run(cfg: Config, calibrate=False, use_serial=True):
     cap = open_camera(cfg.camera)
     seen_conflicts: list[int] = []
     shown_warnings: list[str] = []
-    teach_cycle = [None] + list(ccfg.classes)
+    state = {"calibrate": calibrate}
+    commands = start_stdin_reader() if stdin_commands else None
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
     print(KEYS)
@@ -191,38 +249,17 @@ def run(cfg: Config, calibrate=False, use_serial=True):
                 print(f"board: {line}")
 
             status = status_lines(sorter, fps, out.connected, counts)
-            if calibrate:
+            if state["calibrate"]:
                 status += calibration_status(sorter)
-            draw(frame, sorter, calibrate, status)
+            draw(frame, sorter, state["calibrate"], status)
             cv2.imshow("disk sorter", frame)
 
             key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
+            keys = chr(key) if key != 0xFF else ""
+            while commands is not None and not commands.empty():
+                keys += commands.get_nowait()
+            if any(handle_command(ch, sorter, state, save) for ch in keys):
                 break
-            if ord("1") <= key < ord("1") + len(ccfg.classes):
-                label = ccfg.classes[key - ord("1")]
-                n = clf.teach([lab for *_, r, lab in sorter.detections
-                               if sorter.in_band_radius(r)], label)
-                save()
-                print(f"taught {n} sample(s) as {label}")
-            elif key == ord("t"):
-                sorter.teach_label = teach_cycle[(teach_cycle.index(sorter.teach_label) + 1)
-                                                 % len(teach_cycle)]
-                print(f"teach on crossing: {sorter.teach_label or 'off'}")
-            elif key == ord("u"):
-                print(f"removed {clf.undo()} sample(s)")
-                save()
-            elif key == ord("c"):
-                clf.clear()
-                save()
-                print("cleared all samples")
-            elif key == ord("k"):
-                calibrate = not calibrate
-            elif key == ord("r"):
-                sorter.reset_learning()
-                print("learning reset")
-            elif key == ord("p"):
-                print("\n".join(separation_lines(clf)))
     finally:
         cap.release()
         out.close()
