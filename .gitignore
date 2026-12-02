@@ -11,3 +11,5 @@ firmware/.pio/
 firmware/.vscode/
 .DS_Store
 .superpowers/
+# launcher choices (camera, port) are per-machine
+.launcher.json
