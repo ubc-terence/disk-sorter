@@ -19,6 +19,19 @@ def in_radius_band(r, learned_r, cfg: DetectionConfig):
     return learned_r * (1 - cfg.radius_tol) <= r <= learned_r * (1 + cfg.radius_tol)
 
 
+def drop_nested(circles):
+    """Keep one circle per disk. A real disk's top face, side wall and shadow each give a
+    circular edge, so HoughCircles returns several near-concentric circles per disk
+    (7-9 on the rig before the belt locks, when min_dist is small). Solid disks can't
+    sit inside each other, so a circle whose centre lies inside a stronger one is a
+    duplicate. HoughCircles lists circles strongest first; the first one is kept."""
+    kept = []
+    for x, y, r in circles:
+        if all((x - kx) ** 2 + (y - ky) ** 2 >= max(r, kr) ** 2 for kx, ky, kr in kept):
+            kept.append((x, y, r))
+    return kept
+
+
 def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
     """Return a list of (x, y, r) integer circles.
 
@@ -38,7 +51,8 @@ def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True
                                param2=cfg.param2, minRadius=min_r, maxRadius=max_r)
     if circles is None:
         return []
-    found = [(int(x), int(y), int(r)) for x, y, r in np.round(circles[0]).astype(int)]
+    found = drop_nested([(int(x), int(y), int(r))
+                         for x, y, r in np.round(circles[0]).astype(int)])
     if cfg.radius == "auto" and learned_r and filter_radius:
         found = [c for c in found if in_radius_band(c[2], learned_r, cfg)]
     return found

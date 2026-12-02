@@ -2,6 +2,7 @@ import cv2
 import numpy as np
 
 from conftest import R, make_frame
+from disk_sorter.config import Config
 from disk_sorter.detection import centre_lab, detect, detect_circles, to_lab
 
 
@@ -70,3 +71,39 @@ def test_auto_filters_to_learned_radius(cfg):
     assert len(detect_circles(frame, cfg.detection)) == 2
     (x, y, r), = detect_circles(frame, cfg.detection, learned_r=40)
     assert abs(x - 450) <= 3 and abs(r - 40) <= 4
+
+
+def thick_disk_frame(spots, r=60, size=(720, 1280)):
+    """Disks seen slightly from the side, like on the rig: a soft shadow, the darker side
+    wall, then the top face. Each layer adds its own circular edge."""
+    img = np.full((*size, 3), (170, 190, 215), np.uint8)          # light wood-ish table
+    for x, y, bgr in spots:
+        cv2.circle(img, (x + 6, y + 16), r + 2, (120, 135, 150), -1, cv2.LINE_AA)  # shadow
+        side = tuple(int(c * 0.6) for c in bgr)
+        cv2.circle(img, (x + 3, y + 9), r, side, -1, cv2.LINE_AA)                  # side wall
+        cv2.circle(img, (x, y), r, bgr, -1, cv2.LINE_AA)                            # top face
+    img = cv2.GaussianBlur(img, (5, 5), 0).astype(np.float32)
+    img += np.random.default_rng(1).normal(0, 3, img.shape)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+THICK = [(300, 330, (0, 215, 235)), (660, 90, (140, 40, 120)), (660, 570, (200, 100, 20))]
+
+
+def test_auto_unlocked_reports_one_circle_per_thick_disk():
+    """Before the belt locks there is no learned radius to space circles by; the side
+    wall and shadow must not each come back as another disk."""
+    c = Config()
+    c.detection.radius = "auto"
+    found = detect_circles(thick_disk_frame(THICK), c.detection)
+    for x, y, _ in THICK:
+        near = [f for f in found if np.hypot(f[0] - x, f[1] - y) < 60]
+        assert len(near) == 1, f"disk at ({x}, {y}): {near}"
+    assert len(found) == 3, found
+
+
+def test_auto_unlocked_keeps_touching_disks_apart():
+    c = Config()
+    c.detection.radius = "auto"
+    found = detect_circles(make_frame([(250, 240, "yellow"), (330, 240, "blue")]), c.detection)
+    assert sorted(round(x, -1) for x, _, _ in found) == [250, 330]
