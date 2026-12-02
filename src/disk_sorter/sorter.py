@@ -13,7 +13,7 @@ import numpy as np
 from .calibration import BeltCalibration, BeltFrame
 from .classification import UNKNOWN, Classifier
 from .config import Config, GatesConfig, TrackingConfig
-from .detection import detect, in_radius_band
+from .detection import ViewTooBusy, detect, in_radius_band
 from .gates import DiskState, gate_mask
 from .serial_out import SerialOut
 from .tracking import CentroidTracker, Track
@@ -73,6 +73,7 @@ class Sorter:
         self.conflicts: list[int] = []
         self.settled = False                 # locked and recent disks agree with the lock
         self.view_warnings: list[str] = []   # gates / classify line outside the view
+        self.view_busy = False               # latest frame not searched: camera blocked
 
     def reset_learning(self):
         """Forget the learned scale/direction and every track (e.g. after a remount)."""
@@ -113,8 +114,13 @@ class Sorter:
         cal = self.calibration
         # Always search wide (only min_dist follows the learned radius): filtering here
         # to the learned size would hide a remounted camera's disks from learning forever.
-        self.detections = detect(frame, self.cfg.detection,
-                                 cal.radius_px if cal.locked else None, filter_radius=False)
+        try:
+            self.detections = detect(frame, self.cfg.detection,
+                                     cal.radius_px if cal.locked else None,
+                                     filter_radius=False)
+            self.view_busy = False
+        except ViewTooBusy:
+            self.detections, self.view_busy = [], True
         scale = cal.radius_px or (float(np.median([d[2] for d in self.detections]))
                                   if self.detections else DEFAULT_R_PX)
         # Keyed on the track's own id: id(track) is reused once an expired Track is freed.

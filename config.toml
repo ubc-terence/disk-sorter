@@ -28,8 +28,8 @@ min_r = 20             # manual: smallest disk radius, pixels
 max_r = 80             # manual: largest disk radius, pixels
 dp = 1.2               # HoughCircles accumulator resolution (1 = full resolution)
 min_dist = 40          # manual: min distance between circle centres, pixels (~ disk diameter)
-param1 = 100           # Canny high threshold
-param2 = 30            # accumulator threshold: lower finds more circles (and more false ones)
+param1 = 60            # Canny high threshold (default 100; lowered for blue on the green belt)
+param2 = 20            # accumulator threshold: lower finds more circles (and more false ones; default 30)
 blur = 5               # median blur kernel, odd
 # Image the circle finder looks at. "gray" finds edges by brightness; it misses a disk
 # as bright as the belt. "chroma" finds edges by colour saturation: best on a grey
@@ -43,6 +43,10 @@ centre_frac = 0.5      # sample the inner fraction of the radius only (avoids ed
 # background hits; near-round objects (e.g. keyboard keys) still pass. Raising it to
 # 0.6 lost the yellow disk in 1 frame of 11. 0 switches the check off.
 min_rim = 0.5
+# Part of the image to look at: [x0, y0, x1, y1] in pixels ([] = all of it). Set it to the
+# belt, so rails and wiring beside it can't slow the search or give false disks. On the
+# rig: 225 ms a frame without it, about 3 ms with it. Set it again if the camera moves.
+region = [315, 0, 985, 720]
 
 [classification]
 classes = ["yellow", "purple", "blue"]   # routed to gates by [gates] routes; others to the end bin

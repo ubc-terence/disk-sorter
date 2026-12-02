@@ -67,6 +67,23 @@ def rim_support(gray, x, y, r):
     return float((hit & inside).mean())
 
 
+MAX_EDGES = 0.05         # fraction of the searched pixels
+
+
+class ViewTooBusy(Exception):
+    """The image has too many edges to search: something is blocking the camera."""
+
+
+def check_edges(gray, cfg: DetectionConfig):
+    """Raise ViewTooBusy if the edges HoughCircles would vote from (the same Canny
+    thresholds) fill more than MAX_EDGES of the image. Its time grows faster than the
+    edge count: on the rig a sleeve over the belt (17% edges) took 5.6 s and froze the
+    program; clear belt is 0.3%, the busiest frame with disks 2%."""
+    edges = cv2.countNonZero(cv2.Canny(gray, max(1, cfg.param1 / 2), cfg.param1))
+    if edges > MAX_EDGES * gray.size:
+        raise ViewTooBusy(f"{edges / gray.size:.0%} of the view is edges")
+
+
 def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
     """Return a list of (x, y, r) integer circles.
 
@@ -76,6 +93,7 @@ def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True
     are kept.
     """
     gray = cv2.medianBlur(edge_image(bgr, cfg.channel), cfg.blur)
+    check_edges(gray, cfg)
     if cfg.radius == "auto":
         min_r, max_r = cfg.search_min_r, min(gray.shape[:2]) // 4
         min_dist = 1.5 * learned_r if learned_r else cfg.search_min_r * 2
@@ -115,7 +133,16 @@ def centre_lab(lab_img, x, y, r, centre_frac=0.5):
 
 
 def detect(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
-    """Return [(x, y, r, lab)] for every disk in the frame."""
+    """Return [(x, y, r, lab)] for every disk in the frame (or in cfg.region of it);
+    x, y are always whole-frame pixels."""
+    x0 = y0 = 0
+    if cfg.region:
+        x0, y0, x1, y1 = cfg.region
+        h, w = bgr.shape[:2]
+        bgr = bgr[y0:y1, x0:x1]
+        if bgr.size == 0:
+            raise ValueError(f"[detection] region {cfg.region} is outside the camera image "
+                             f"({w}x{h})")
     lab_img = to_lab(bgr)
-    return [(x, y, r, centre_lab(lab_img, x, y, r, cfg.centre_frac))
+    return [(x + x0, y + y0, r, centre_lab(lab_img, x, y, r, cfg.centre_frac))
             for x, y, r in detect_circles(bgr, cfg, learned_r, filter_radius)]

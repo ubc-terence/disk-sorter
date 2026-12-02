@@ -158,3 +158,16 @@ def test_stall_is_logged_with_its_step(monkeypatch, capsys, step):
 def test_no_stall_line_when_frames_are_quick(monkeypatch, capsys):
     run_app(monkeypatch)          # only the camera's slow first frame, which is normal
     assert "stall" not in capsys.readouterr().out
+
+
+def test_busy_view_is_shown_and_clears(monkeypatch):
+    from test_detection import texture
+
+    s = _sorter()
+    s.process(texture(), 0.0)
+    assert s.detections == [] and s.view_busy
+    assert any("VIEW BLOCKED" in ln for ln in app.status_lines(s, 30, False, Counter()))
+    from conftest import make_frame
+    s.process(make_frame([(320, 240, "yellow")]), 0.1)
+    assert len(s.detections) == 1 and not s.view_busy
+    assert not any("VIEW BLOCKED" in ln for ln in app.status_lines(s, 30, False, Counter()))
