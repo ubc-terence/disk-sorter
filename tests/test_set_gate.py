@@ -1,4 +1,5 @@
 """Setting a gate position from a disk held at its pivot, and saving it to the config."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -180,3 +181,42 @@ def test_refuses_when_rewrite_would_break_config(tmp_path, gates):
     assert p.read_text() == gates
     assert sorter.cfg.gates.positions_mm == [40.0, 90.0]
     load_config(p)
+
+
+def test_set_gate_on_a_real_locked_sorter(tmp_path):
+    """End to end: a real Sorter learns the belt from moving disks, then a disk held
+    still sets gate 1 at its true position along the belt."""
+    import math
+
+    from conftest import belt_frames, make_frame
+    from disk_sorter.classification import Classifier
+    from disk_sorter.sorter import Sorter
+
+    class Out:
+        def set_gates(self, mask, t):
+            return ""
+
+    r, angle, speed = 40, 90, 6.0                 # belt runs down the 640x480 frame
+    cfg = Config()
+    cfg.gates.positions_mm = [10.0, 35.0]
+    sorter = Sorter(cfg, Classifier(["yellow", "purple", "blue"]), Out())
+    disks = [(-r - k * 140.0, 0.0, "yellow") for k in range(4)]
+    t = 0.0
+    for frame, t in belt_frames(disks, angle, r, speed, 260):
+        sorter.process(frame, t)
+        if sorter.calibration.locked and sorter.settled and sorter.belt is not None:
+            break
+    assert sorter.calibration.locked and sorter.settled
+    still = make_frame([(320, 300, "yellow")], r=r)
+    for k in range(1, 4):
+        sorter.process(still, t + k / 30)
+    (x, y, *_), = sorter.detections
+    expected = round(sorter.belt.s_mm(x, y) * 2) / 2          # what set_gate must save
+    drawn = sorter.belt.s_mm(320, 300)                          # where the disk really is
+    p = tmp_path / "config.toml"
+    p.write_text(Path("config.toml").read_text())
+    msg = app.set_gate(sorter, 1, str(p))
+    assert msg.startswith("gate 1 set to"), msg
+    assert sorter.cfg.gates.positions_mm[0] == expected
+    assert math.isclose(expected, drawn, abs_tol=1.0)
+    assert load_config(p).gates.positions_mm == [expected, 35.0]
