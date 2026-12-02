@@ -34,6 +34,17 @@ python3.11 -m venv .venv
 .venv/bin/pytest            # 88 tests on synthetic images and simulated belts
 ```
 
+**Windows** (in PowerShell, from the project folder; written from the code, not yet tried on a Windows PC). Install Python 3.11 or newer from python.org, then:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install -e .
+.venv\Scripts\pytest
+```
+
+Wherever this README says `.venv/bin/python`, use `.venv\Scripts\python`. The board's port is `COM5` or similar (see Device Manager → Ports) instead of `/dev/cu.usbmodem*`. Allow desktop apps in **Settings → Privacy & security → Camera**.
+
 **Camera permission (macOS):** the first run triggers a permission prompt for your terminal app. If it was denied, enable it in **System Settings → Privacy & Security → Camera**, then restart the terminal. Until then, OpenCV prints `not authorized to capture video`.
 
 **Find the EMEET's index.** This Mac also has a FaceTime camera and an iPhone Continuity Camera, and the numbering can change when devices come and go.
@@ -119,7 +130,7 @@ Samples are saved to `samples.json` after every change and loaded at startup.
 
 ### Launcher
 
-Double-click **`Disk Sorter.command`** in Finder, or run `.venv/bin/python -m disk_sorter.gui`.
+Double-click **`Disk Sorter.command`** in Finder (**`Disk Sorter.bat`** on Windows), or run `.venv/bin/python -m disk_sorter.gui`.
 Pick the camera (**Preview cameras** saves and opens a snapshot from each), the board port
 (or tick **No board**), then **Start**. The video still opens in its own window and the
 keys there still work; the launcher's buttons send the same commands and its log shows
@@ -195,6 +206,9 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 
 **`conflict at gate N` in the console**
 - Two disks are near gate N at once, and one of them wants that gate and the other doesn't, so one disk is misrouted. Space the disks out at the feeder, or slow the belt.
+
+**The video freezes for a moment**
+- Any frame that takes over 0.5 s prints a `stall at …` line in the launcher log, naming the slowest step: `camera` (waiting for the camera), `detect`, `output` (printing, board), `display` (drawing, showing), `window` (macOS/Windows window events) or `commands`. The line appears once the freeze is over. If the screen froze but no line appears, the sorter's loop kept running and the freeze was elsewhere.
 
 **Serial**
 - `could not open /dev/cu.usbmodem…`: the port name changes between USB sockets. Check `ls /dev/cu.usbmodem*`, and close `pio device monitor`, since only one program can hold the port at a time.

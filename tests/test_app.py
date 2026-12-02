@@ -2,6 +2,7 @@ from collections import Counter
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from conftest import belt_frames
 from disk_sorter import app
@@ -109,3 +110,51 @@ def test_text_shadow_lines_up_with_the_text():
     assert light[1].size and dark[1].size
     # the shadow may stick out by its own 1-2 px outline, not run on past the text
     assert int(dark[1].max()) - int(light[1].max()) <= 2
+
+
+def run_app(monkeypatch, slow_step=None, frames=4):
+    """app.run on a fake camera; frame 3 (and the first camera read) sleeps past STALL_S."""
+    import time
+
+    import cv2
+
+    count = {"read": 0}
+
+    class Cap:
+        def read(self):
+            count["read"] += 1
+            if count["read"] == 1 or (slow_step == "camera" and count["read"] == 3):
+                time.sleep(app.STALL_S + 0.1)
+            return count["read"] <= frames, np.full((120, 160, 3), 128, np.uint8)
+
+        def release(self):
+            pass
+
+    def slow(step, fn):
+        def w(*a):
+            if slow_step == step and count["read"] == 3:
+                time.sleep(app.STALL_S + 0.1)
+            return fn(*a)
+        return w
+
+    cfg = Config()
+    cfg.classification.samples_file = "does-not-exist.json"
+    monkeypatch.setattr(app, "open_camera", lambda c: Cap())
+    monkeypatch.setattr(Sorter, "process", slow("detect", Sorter.process))
+    monkeypatch.setattr(cv2, "imshow", slow("display", lambda *a: None))
+    monkeypatch.setattr(cv2, "waitKey", slow("window", lambda ms: -1))
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    app.run(cfg, use_serial=False)
+
+
+@pytest.mark.parametrize("step", ["camera", "detect", "display", "window"])
+def test_stall_is_logged_with_its_step(monkeypatch, capsys, step):
+    run_app(monkeypatch, step)
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("stall")]
+    assert len(lines) == 1
+    assert f"mostly {step}" in lines[0]
+
+
+def test_no_stall_line_when_frames_are_quick(monkeypatch, capsys):
+    run_app(monkeypatch)          # only the camera's slow first frame, which is normal
+    assert "stall" not in capsys.readouterr().out

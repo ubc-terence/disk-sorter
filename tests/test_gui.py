@@ -2,6 +2,7 @@
 import queue
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,11 +32,32 @@ def test_build_command_calibrate_and_config():
                    "--camera", "1", "--no-serial", "--calibrate"]
 
 
-def test_list_ports(tmp_path):
-    for name in ("cu.usbmodem2", "cu.usbmodem1", "cu.other"):
-        (tmp_path / name).touch()
-    assert gui.list_ports(str(tmp_path / "cu.usbmodem*")) == \
-        [str(tmp_path / "cu.usbmodem1"), str(tmp_path / "cu.usbmodem2")]
+def port(device, vid):
+    return SimpleNamespace(device=device, vid=vid)
+
+
+def test_list_ports_usb_only_espressif_first(monkeypatch):
+    found = [port("COM9", 0x1234), port("COM1", None), port("COM5", 0x303A)]
+    monkeypatch.setattr("serial.tools.list_ports.comports", lambda: found)
+    assert gui.list_ports() == ["COM5", "COM9"]
+
+
+def test_list_ports_without_pyserial(monkeypatch):
+    monkeypatch.setitem(sys.modules, "serial.tools", None)
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", None)
+    assert gui.list_ports() == []
+
+
+def test_open_files_per_platform(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gui.subprocess, "run", lambda cmd, **k: calls.append(cmd))
+    monkeypatch.setattr(gui.os, "startfile", lambda f: calls.append(("startfile", f)),
+                        raising=False)
+    gui.open_files(["a.jpg", "b.jpg"], platform="darwin")
+    gui.open_files(["a.jpg", "b.jpg"], platform="win32")
+    gui.open_files(["a.jpg"], platform="linux")
+    assert calls == [["open", "a.jpg", "b.jpg"], ("startfile", "a.jpg"),
+                     ("startfile", "b.jpg"), ["xdg-open", "a.jpg"]]
 
 
 def test_settings_roundtrip(tmp_path):

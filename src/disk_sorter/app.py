@@ -266,6 +266,22 @@ def start_stdin_reader(stream=None, on_eof=None) -> queue.Queue:
     return q
 
 
+STALL_S = 0.5       # a frame slower than this is reported with the step that took longest
+
+
+def stall_text(marks: list[tuple[str, float]], sorter: Sorter) -> str | None:
+    """One line saying where a slow frame's time went, or None if it was quick enough.
+    marks = [("start", t0), (step, time that step ended), ...]."""
+    total = marks[-1][1] - marks[0][1]
+    if total < STALL_S:
+        return None
+    steps = {name: t - prev for (_, prev), (name, t) in zip(marks, marks[1:])}
+    detail = ", ".join(f"{name} {s:.2f}" for name, s in steps.items())
+    return (f"stall at {time.strftime('%H:%M:%S')}: frame took {total:.2f} s, mostly "
+            f"{max(steps, key=steps.get)} ({detail}; {len(sorter.detections)} circles, "
+            f"{len(sorter.tracker.tracks)} tracks)")
+
+
 def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
         config_path="config.toml"):
     ccfg = cfg.classification
@@ -282,6 +298,8 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
     commands = start_stdin_reader(on_eof=detach_output) if stdin_commands else None
     counts = Counter()
     last_t, fps = time.monotonic(), 0.0
+    first = True         # opening the camera makes the first frame slow: not a stall
+    clock = time.perf_counter
     print(KEYS)
 
     def save():
@@ -289,14 +307,18 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
 
     try:
         while True:
+            marks = [("start", clock())]
             ok, frame = cap.read()
+            marks.append(("camera", clock()))
             if not ok:
                 print("camera returned no frame; stopping")
                 break
             t = time.monotonic()
             fps = 0.9 * fps + 0.1 / max(t - last_t, 1e-6)
             last_t = t
-            for ev in sorter.process(frame, t):
+            events = sorter.process(frame, t)
+            marks.append(("detect", clock()))
+            for ev in events:
                 if ev.taught:
                     save()
                     print(f"disk #{ev.track.id}: taught as {ev.label}")
@@ -314,6 +336,7 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
                 shown_warnings = list(sorter.view_warnings)
             for line in out.poll():
                 print(f"board: {line}")
+            marks.append(("output", clock()))
 
             status = status_lines(sorter, fps, out.connected, counts)
             if pending_gate_text(sorter, state):
@@ -322,13 +345,20 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
                 status += calibration_status(sorter)
             draw(frame, sorter, state["calibrate"], status)
             cv2.imshow("disk sorter", frame)
+            marks.append(("display", clock()))
 
             key = cv2.waitKey(1) & 0xFF
+            marks.append(("window", clock()))
             keys = chr(key) if key != 0xFF else ""
             while commands is not None and not commands.empty():
                 keys += commands.get_nowait()
             if any(handle_command(ch, sorter, state, save) for ch in keys):
                 break
+            marks.append(("commands", clock()))
+            stall = None if first else stall_text(marks, sorter)
+            first = False
+            if stall:
+                print(stall)
     finally:
         cap.release()
         out.close()
