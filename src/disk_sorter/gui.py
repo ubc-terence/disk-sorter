@@ -5,8 +5,10 @@ sends it the same commands as the keys, and shows its console output.
 """
 import glob
 import json
+import os
 import queue
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -26,8 +28,27 @@ def build_command(python: str, camera: int, port: str, no_board: bool, calibrate
     return cmd
 
 
-def list_ports(pattern: str = "/dev/cu.usbmodem*") -> list[str]:
-    return sorted(glob.glob(pattern))
+ESPRESSIF_VID = 0x303A      # USB vendor of the ESP32-C3's built-in USB port
+
+
+def list_ports() -> list[str]:
+    """USB serial ports (COM5, /dev/cu.usbmodem1, ...), Espressif boards first; none if
+    pyserial is missing."""
+    try:
+        from serial.tools.list_ports import comports
+    except ImportError:
+        return []
+    usb = [p for p in comports() if p.vid is not None]
+    return [p.device for p in sorted(usb, key=lambda p: (p.vid != ESPRESSIF_VID, p.device))]
+
+
+def open_files(paths: list[str], platform: str = sys.platform) -> None:
+    """Open files in the system's default viewer."""
+    if platform == "win32":
+        for p in paths:
+            os.startfile(p)
+    else:
+        subprocess.run(["open" if platform == "darwin" else "xdg-open", *paths])
 
 
 def pick_port(current: str, ports: list[str]) -> str:
@@ -120,7 +141,6 @@ class Launcher:
     """The Tk window. Pure helpers above; nothing here runs at import."""
 
     def __init__(self, root, config_path: str = "config.toml"):
-        import sys
         import tkinter as tk
         from tkinter import ttk, scrolledtext
 
@@ -264,7 +284,7 @@ class Launcher:
                 shots = sorted(f for f in glob.glob(str(self.cwd / "camera_*.jpg"))
                                if Path(f).stat().st_mtime >= started - 1)
                 if shots:
-                    subprocess.run(["open", *shots])
+                    open_files(shots)
                 self.proc.lines.put(out or "no cameras found")
             except OSError as e:
                 self.proc.lines.put(f"camera preview failed: {e}")

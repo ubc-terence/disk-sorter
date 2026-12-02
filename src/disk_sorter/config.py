@@ -117,7 +117,7 @@ def write_gate_positions(path: str | Path, pos: list[float]) -> None:
     rewrite doesn't handle, such as a multi-line array or an inline table)."""
     path = Path(path)
     value = "[" + ", ".join(f"{float(v):.1f}" for v in pos) + "]"
-    lines = path.read_text().splitlines(keepends=True) if path.exists() else []
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
     section, header = None, None
     for i, line in enumerate(lines):
         m = _SECTION.match(line)
@@ -148,7 +148,7 @@ def write_gate_positions(path: str | Path, pos: list[float]) -> None:
     if not ok:
         raise ValueError(f"could not rewrite [gates] positions_mm in {path}")
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 

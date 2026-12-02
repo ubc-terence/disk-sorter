@@ -220,3 +220,18 @@ def test_set_gate_on_a_real_locked_sorter(tmp_path):
     assert sorter.cfg.gates.positions_mm[0] == expected
     assert math.isclose(expected, drawn, abs_tol=1.0)
     assert load_config(p).gates.positions_mm == [expected, 35.0]
+
+
+def test_write_gate_positions_is_utf8_whatever_the_system_encoding(tmp_path):
+    """Windows' default encoding is cp1252; run in a child that uses plain ASCII."""
+    import os
+    import subprocess
+    import sys
+    p = tmp_path / "c.toml"
+    p.write_bytes("# 40 \u00b0 caf\u00e9 \u2014\n[gates]\npositions_mm = [40.0, 90.0]\n".encode())
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    subprocess.run([sys.executable, "-c", "import sys; from disk_sorter.config import "
+                    "write_gate_positions as w; w(sys.argv[1], [41.0, 90.0])", str(p)],
+                   env=env, check=True)
+    assert p.read_bytes().decode() == \
+        "# 40 \u00b0 caf\u00e9 \u2014\n[gates]\npositions_mm = [41.0, 90.0]\n"
