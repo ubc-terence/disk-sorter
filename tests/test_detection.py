@@ -107,3 +107,66 @@ def test_auto_unlocked_keeps_touching_disks_apart():
     c.detection.radius = "auto"
     found = detect_circles(make_frame([(250, 240, "yellow"), (330, 240, "blue")]), c.detection)
     assert sorted(round(x, -1) for x, _, _ in found) == [250, 330]
+
+
+def brick_wall(seed=0, size=(720, 1280)):
+    """Background with no disks, at the scale seen behind the rig (bricks several times a
+    disk's size): brick courses, a rail, noise. HoughCircles with a wide radius search
+    finds dozens of circles in it. (A pattern of disk-sized rectangles is not covered:
+    a circle inscribed in one has edges on most of its rim, like a real disk.)"""
+    rng = np.random.default_rng(seed)
+    img = np.full((*size, 3), (200, 205, 210), np.uint8)
+    for y in range(0, size[0], 100):
+        cv2.line(img, (0, y), (size[1] - 1, y), (150, 150, 155), 3)
+        for x in range(0 if (y // 100) % 2 else 120, size[1], 240):
+            cv2.line(img, (x, y), (x, y + 100), (150, 150, 155), 3)
+    cv2.rectangle(img, (0, 100), (size[1] - 1, 130), (120, 120, 120), -1)
+    img = cv2.GaussianBlur(img, (5, 5), 0).astype(np.float32) + rng.normal(0, 6, img.shape)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def test_rim_check_removes_most_circles_on_a_brick_wall():
+    """Straight lines and texture make HoughCircles invent circles; most have edges on
+    only a few arcs of their rim. (Two lines a disk-width apart can still pass, as can
+    genuinely round things: the check thins the background, it doesn't clear it.)"""
+    c = Config()
+    c.detection.radius = "auto"
+    for seed in range(3):
+        c.detection.min_rim = 0.0
+        unchecked = len(detect_circles(brick_wall(seed), c.detection))
+        c.detection.min_rim = 0.5
+        checked = len(detect_circles(brick_wall(seed), c.detection))
+        assert unchecked >= 20
+        assert checked <= 0.4 * unchecked, (seed, checked, unchecked)   # measured ~0.3
+
+
+def test_disks_in_front_of_a_wall_are_all_kept():
+    c = Config()
+    c.detection.radius = "auto"
+    img = brick_wall()
+    # colours with a clear brightness step from the pale wall (the gray channel can't see
+    # a yellow as bright as the wall; that is what channel = "chroma" is for)
+    spots = [(300, 400, (0, 140, 230)), (660, 560, (140, 40, 120)), (1000, 420, (200, 100, 20))]
+    for x, y, bgr in spots:
+        cv2.circle(img, (x, y), 60, bgr, -1, cv2.LINE_AA)
+    found = detect_circles(img, c.detection)
+    for x, y, _ in spots:
+        assert sum(np.hypot(fx - x, fy - y) < 6 for fx, fy, _ in found) == 1, found
+
+
+def test_disk_mostly_off_the_frame_is_not_reported():
+    c = Config()
+    c.detection.radius = "auto"
+    img = np.full((480, 640, 3), 128, np.uint8)
+    cv2.circle(img, (670, 240), 60, (200, 100, 20), -1, cv2.LINE_AA)   # 1/3 of rim in view
+    assert detect_circles(img, c.detection) == []
+    cv2.circle(img, (300, 240), 60, (200, 100, 20), -1, cv2.LINE_AA)   # fully in view
+    (x, y, _), = detect_circles(img, c.detection)
+    assert abs(x - 300) <= 3
+
+
+def test_rim_check_can_be_switched_off():
+    c = Config()
+    c.detection.radius = "auto"
+    c.detection.min_rim = 0.0
+    assert len(detect_circles(brick_wall(), c.detection)) > 10

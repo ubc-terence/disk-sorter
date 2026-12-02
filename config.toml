@@ -36,6 +36,13 @@ blur = 5               # median blur kernel, odd
 # belt with saturated disks, and less bothered by glare and shadows.
 channel = "gray"
 centre_frac = 0.5      # sample the inner fraction of the radius only (avoids edges and shadows)
+# Keep a circle only if at least this fraction of its rim has a real edge running round
+# it (points off the frame count as missing). Measured top-down with a handheld phone:
+# real disks 0.54-1.0 (lowest: yellow, motion-blurred), circles invented in wall or
+# texture 0.4 or less. 0.5 kept every disk in every frame and removed ~75% of
+# background hits; near-round objects (e.g. keyboard keys) still pass. Raising it to
+# 0.6 lost the yellow disk in 1 frame of 11. 0 switches the check off.
+min_rim = 0.5
 
 [classification]
 classes = ["yellow", "purple", "blue"]   # routed to gates by [gates] routes; others to the end bin
