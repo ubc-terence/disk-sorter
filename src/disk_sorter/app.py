@@ -32,8 +32,16 @@ ACROSS_MM = 60
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
+_OUTLINE = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+
+
 def _text(img, s, org, scale=0.5, colour=(255, 255, 255)):
-    cv2.putText(img, s, org, FONT, scale, (0, 0, 0), 3, cv2.LINE_AA)
+    # Dark outline from thin copies nudged 1 px each way. A single thick stroke would be
+    # simpler, but in OpenCV 5 thickness also widens every glyph, so the shadow drifted
+    # right of the text along the string (~14 px over a status line).
+    x, y = org
+    for dx, dy in _OUTLINE:
+        cv2.putText(img, s, (x + dx, y + dy), FONT, scale, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.putText(img, s, org, FONT, scale, colour, 1, cv2.LINE_AA)
 
 
