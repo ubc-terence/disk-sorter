@@ -34,6 +34,7 @@ class DetectionConfig:
     blur: int = 5
     channel: str = "gray"
     centre_frac: float = 0.5
+    min_rim: float = 0.5
 
 
 @dataclass
@@ -192,6 +193,8 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
         if not 1 <= gate <= len(pos):
             raise ValueError(f"[gates] routes: {colour} -> gate {gate} but only "
                              f"{len(pos)} gate position(s) are set")
+    if not 0.0 <= cfg.detection.min_rim <= 1.0:
+        raise ValueError("[detection] min_rim must be between 0 and 1")
     if cfg.detection.channel not in ("gray", "chroma"):
         raise ValueError("[detection] channel must be gray or chroma")
     return cfg

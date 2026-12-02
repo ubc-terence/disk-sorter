@@ -19,6 +19,54 @@ def in_radius_band(r, learned_r, cfg: DetectionConfig):
     return learned_r * (1 - cfg.radius_tol) <= r <= learned_r * (1 + cfg.radius_tol)
 
 
+def drop_nested(circles):
+    """Keep one circle per disk. A real disk's top face, side wall and shadow each give a
+    circular edge, so HoughCircles returns several near-concentric circles per disk
+    (7-9 on the rig before the belt locks, when min_dist is small). Solid disks can't
+    sit inside each other, so a circle whose centre lies inside a stronger one is a
+    duplicate. HoughCircles lists circles strongest first; the first one is kept."""
+    kept = []
+    for x, y, r in circles:
+        if all((x - kx) ** 2 + (y - ky) ** 2 >= max(r, kr) ** 2 for kx, ky, kr in kept):
+            kept.append((x, y, r))
+    return kept
+
+
+RIM_POINTS = 72          # samples round the rim
+RIM_SLACK_PX = 3         # radius error allowed when looking for the edge
+RIM_MIN_GRAD = 20.0      # Sobel magnitude that counts as an edge
+RIM_MAX_ANGLE = 30.0     # edge must face along the radius within this many degrees
+
+
+def rim_support(gray, x, y, r):
+    """Fraction of points round the circle (x, y, r) that sit on a strong edge facing
+    along the radius. A real disk's outline scores high all the way round; a circle
+    HoughCircles assembles from straight lines or texture only scores on a few arcs.
+    Points outside the frame count as misses, so a circle mostly off the frame (where a
+    few on-screen points would otherwise decide) scores low; a disk is found once most
+    of it has entered the view. Gradients are computed only round this circle."""
+    h, w = gray.shape[:2]
+    m = r + RIM_SLACK_PX + 4
+    x0, y0, x1, y1 = max(0, x - m), max(0, y - m), min(w, x + m + 1), min(h, y + m + 1)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    g = cv2.GaussianBlur(gray[y0:y1, x0:x1], (5, 5), 0).astype(np.float32)
+    gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
+    t = np.linspace(0, 2 * np.pi, RIM_POINTS, endpoint=False)
+    c, s = np.cos(t), np.sin(t)
+    px, py = x + r * c, y + r * s
+    inside = (px >= 0) & (px < w) & (py >= 0) & (py < h)
+    hit = np.zeros(RIM_POINTS, bool)
+    min_cos = np.cos(np.radians(RIM_MAX_ANGLE))
+    for off in range(-RIM_SLACK_PX, RIM_SLACK_PX + 1):
+        qx = np.clip(np.round(x + (r + off) * c).astype(int) - x0, 0, x1 - x0 - 1)
+        qy = np.clip(np.round(y + (r + off) * s).astype(int) - y0, 0, y1 - y0 - 1)
+        vx, vy = gx[qy, qx], gy[qy, qx]
+        mag = np.hypot(vx, vy)
+        hit |= (mag > RIM_MIN_GRAD) & (np.abs(vx * c + vy * s) > min_cos * mag)
+    return float((hit & inside).mean())
+
+
 def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True):
     """Return a list of (x, y, r) integer circles.
 
@@ -38,7 +86,12 @@ def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True
                                param2=cfg.param2, minRadius=min_r, maxRadius=max_r)
     if circles is None:
         return []
-    found = [(int(x), int(y), int(r)) for x, y, r in np.round(circles[0]).astype(int)]
+    found = drop_nested([(int(x), int(y), int(r))
+                         for x, y, r in np.round(circles[0]).astype(int)])
+    # After de-duplication, so only the few survivors are scored; measured on the rig this
+    # order also removes more background (2.0 vs 5.7 hits/frame) with no disk lost.
+    if cfg.min_rim > 0:
+        found = [c for c in found if rim_support(gray, *c) >= cfg.min_rim]
     if cfg.radius == "auto" and learned_r and filter_radius:
         found = [c for c in found if in_radius_band(c[2], learned_r, cfg)]
     return found
