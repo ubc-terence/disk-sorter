@@ -145,3 +145,33 @@ def test_pick_port_replaces_missing_saved_port():
     assert gui.pick_port("/dev/cu.usbmodem2",
                          ["/dev/cu.usbmodem1", "/dev/cu.usbmodem2"]) == "/dev/cu.usbmodem2"
     assert gui.pick_port("/dev/cu.usbmodem9", []) == "/dev/cu.usbmodem9"
+
+
+@pytest.mark.parametrize("line", [
+    "stall at 16:03:10: frame took 5.65 s, mostly detect (...)",
+    "warning: gate 2 at 90 mm is outside the view (max 74 mm)",
+    "warning: camera: could not set autofocus off to 0 (driver reports -1)",
+    "conflict at gate 2",
+    "board: ERR bad command",
+    "board: watchdog: gates closed",
+    "could not start the sorter: [Errno 2] No such file",
+    "camera returned no frame; stopping",
+    "Traceback (most recent call last):",
+    "set gate: need exactly one disk in view (found 0)",
+])
+def test_problem_lines_are_highlighted(line):
+    assert gui.line_tag(line) == "problem"
+
+
+@pytest.mark.parametrize("line", [
+    "disk #12: yellow d=1.3 -> gate 1", "taught 3 sample(s) as blue",
+    "gate 1 set to 41.5 mm (saved to config.toml)", "serial: connected to COM5 @ 115200",
+    "SET GATE: press 1-2", "set gate: cancelled",
+])
+def test_ordinary_lines_are_not(line):
+    assert gui.line_tag(line) is None
+
+
+def test_log_keeps_only_the_newest_lines():
+    assert gui.lines_to_drop(2500, 2000) == 500
+    assert gui.lines_to_drop(1999, 2000) == 0

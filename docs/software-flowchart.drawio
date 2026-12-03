@@ -88,7 +88,7 @@
         <mxCell id="b8" parent="B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="settled · seen_locked ·&lt;br&gt;in band · first seen&lt;br&gt;before the line?" vertex="1">
           <mxGeometry height="110" width="300" x="60" y="920" as="geometry" />
         </mxCell>
-        <mxCell id="b8y" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Classify once&lt;/b&gt;&lt;br&gt;mean Lab → nearest neighbour&lt;br&gt;(or teach if teach-on-crossing)&lt;br&gt;gate = routes[label] → SortEvent" vertex="1">
+        <mxCell id="b8y" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Classify once&lt;/b&gt;&lt;br&gt;twin of a classified track (&amp;lt; 1.85 r)? skip&lt;br&gt;else mean Lab → nearest neighbour&lt;br&gt;(or teach if teach-on-crossing)&lt;br&gt;gate = routes[label] → SortEvent" vertex="1">
           <mxGeometry height="100" width="220" x="400" y="925" as="geometry" />
         </mxCell>
         <mxCell id="b8n" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="unrouted → end bin" vertex="1">
@@ -331,7 +331,7 @@
         <mxCell id="l3" parent="L" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Start&lt;/b&gt; → save .launcher.json&lt;br&gt;Popen python -u -m disk_sorter --stdin-commands&lt;br&gt;--camera N --port P | --no-serial [--calibrate]&lt;br&gt;reader thread: stdout+stderr → log queue" vertex="1">
           <mxGeometry height="90" width="340" x="670" y="50" as="geometry" />
         </mxCell>
-        <mxCell id="l4" parent="L" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Every 100 ms (Tk after)&lt;/b&gt;&lt;br&gt;drain log queue → log pane&lt;br&gt;sorter still running?&lt;br&gt;enable / disable buttons" vertex="1">
+        <mxCell id="l4" parent="L" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Every 100 ms (Tk after)&lt;/b&gt;&lt;br&gt;drain log queue → log pane&lt;br&gt;(problems in red, newest 2000 lines)&lt;br&gt;sorter still running?&lt;br&gt;enable / disable buttons" vertex="1">
           <mxGeometry height="90" width="320" x="1060" y="50" as="geometry" />
         </mxCell>
         <mxCell id="l5" parent="L" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="sorter exited&lt;br&gt;on its own?" vertex="1">

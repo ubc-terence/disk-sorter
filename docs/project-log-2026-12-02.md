@@ -145,6 +145,25 @@ The camera was the EMEET (camera 0) at 1280×720, looking down on a green belt w
   - All remaining misses fall in three windows: the initial learning, the backward-moving column, and the relearn after the manual reset.
 - Merged and pushed (`37ecf8f` / `6dfa027`).
 
+### 12. README, launcher and double-counted yellow (end of day)
+
+- **README** brought up to date:
+  - Python 3.14 from python.org (Tk 9 for the launcher on macOS 26) and the test count;
+  - how detection, tracking and learning now work;
+  - the belt region as a setup step, and teach-on-crossing as the better way on the rig;
+  - the 30 fps camera ceiling, which replaces the wrong "lower the resolution" advice;
+  - the layout, which now lists the launcher, docs and the start files.
+- **Launcher:**
+  - Lines worth noticing are shown in red: stalls, warnings, gate conflicts, board errors and the watchdog, and refused set-gates.
+  - The log keeps the newest 2,000 lines.
+  - The log font is Tk's own fixed-width font instead of the Mac-only Menlo.
+- **Double-counted fast yellow (open item 2 below):**
+  - When a track reaches the classify line and another track has stayed within 1.85 radii of it, as a median over at least 2 shared frames, and that other track is already classified, the new track is the same disk. It is skipped: no second sort and no gate request.
+  - Two real disks can't be closer than 2 radii. The run 5 doubles were 1.56–1.74 radii apart.
+  - Tested on injected detections: a second circle 1.6 r behind in every frame, or every other frame, is sorted once, and touching disks 2 r apart are still sorted twice.
+  - **Not yet checked on the rig**, because the recordings were deleted. At higher speeds the two circles may be more than 1.85 r apart, and then it would still double count.
+- Tests: 182 → **202**.
+
 ## Verified, and how
 
 | Claim | Evidence |
@@ -159,7 +178,7 @@ The rough count of pucks crossing in run 5 came from my own colour segmentation 
 ## Open items
 
 1. **Gates and ESP32 not tested.** The board wasn't connected all day. The gate positions are still the defaults (40 and 90 mm); set them with **Set gate N here** once the board is on.
-2. **Fast yellow pucks are sometimes counted twice.**
+2. **Fast yellow pucks are sometimes counted twice.** A first fix (step 12) handles the doubles seen in run 5 but needs checking on the rig.
    - A blurred yellow becomes a capsule about 1.75 diameters long, with a circle fitted at each end, about 55 px apart.
    - Touching disks are 68 px apart, so a distance rule can't safely separate the two cases.
    - Both halves have the same colour and position, so they should open the same gate. The main harm is a high count, though a double read as the wrong colour could cause a gate conflict.
