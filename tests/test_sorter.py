@@ -468,3 +468,43 @@ def test_disks_seen_only_briefly_do_not_teach_the_belt(taught):
             sorter.process(make_frame([], r=48, seed=k), t0 + k / FPS)
             k += 1
     assert sorter.settled
+
+
+def twin_run(monkeypatch, taught, offsets, every=1):
+    """One disk moving down a pinned belt at 20 px a frame, plus extra detections at
+    offsets (px behind it along the belt), present every `every` frames. Returns events."""
+    import disk_sorter.sorter as sorter_mod
+    cfg = Config()
+    cfg.gates.positions_mm = list(GATES)
+    cfg.detection.radius, cfg.detection.min_r, cfg.detection.max_r = "manual", 30, 50
+    cfg.tracking.direction = "down"
+    fresh = Classifier(CLASSES, unknown_threshold=20)
+    for lab, label in zip(taught.labs, taught.labels):
+        fresh.teach([lab], label)
+    s = Sorter(cfg, fresh, FakeOut())
+    yellow = taught.labs[taught.labels.index("yellow")]
+    state = {}
+    monkeypatch.setattr(sorter_mod, "detect", lambda *a, **k: state["dets"])
+    frame = np.zeros((480, 640, 3), np.uint8)
+    events = []
+    for i in range(30):
+        y = 20 + 20 * i
+        dets = [(320, y, 40, yellow)]
+        if i % every == 0:
+            dets += [(320, y - off, 40, yellow) for off in offsets if y - off > 0]
+        state["dets"] = dets
+        events += s.process(frame, i / FPS)
+    return events
+
+
+@pytest.mark.parametrize("every", [1, 2])
+def test_a_smeared_disk_with_two_circle_fits_is_sorted_once(monkeypatch, taught, every):
+    """At speed a yellow disk smears into a capsule and gets a circle at each end, about
+    1.6 radii apart (rig, run 5). The second fit made its own track and was sorted again."""
+    events = twin_run(monkeypatch, taught, [64], every)
+    assert [e.label for e in events] == ["yellow"]
+
+
+def test_touching_disks_are_both_sorted(monkeypatch, taught):
+    events = twin_run(monkeypatch, taught, [80])           # 2 radii: two real disks
+    assert [e.label for e in events] == ["yellow", "yellow"]

@@ -6,6 +6,7 @@ or GUI so it can be driven by synthetic frames in tests.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,6 +27,8 @@ LEAD_MIN_SPAN_S = 0.2
 # A disk teaches the belt only once seen this often: a fast disk seen 2-3 times gives a
 # blurred, noisy size, and two of those in a row unsettled the belt on the rig.
 LEARN_MIN_DETECTIONS = 5
+# Two tracks closer than this many radii (median over shared frames) are one disk.
+TWIN_RADII = 1.85
 
 
 def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
@@ -133,6 +136,25 @@ class Sorter:
         s = float(np.median(speeds))
         return (s * belt.u[0], s * belt.u[1])
 
+    def _twin_of(self, tr: Track, live: list[Track]) -> Track | None:
+        """An already-classified track that is really the same disk as tr, or None.
+
+        At speed a disk smears into a capsule and HoughCircles can fit a circle at each
+        end, about 1.6 radii apart (rig: 53-59 px at r = 34), which became two tracks
+        sorted one frame apart. Solid disks can't be closer than 2 radii, so a classified
+        track whose median distance from tr, over the frames both were seen (at least
+        2), is under TWIN_RADII radii is tr's twin."""
+        r = self.calibration.radius_px or tr.radius
+        mine = {round(p[0], 6): p[1:] for p in tr.points}
+        for other in live:
+            if other is tr or not other.classified:
+                continue
+            gaps = [math.hypot(x - mine[k][0], y - mine[k][1])
+                    for t_, x, y in other.points if (k := round(t_, 6)) in mine]
+            if len(gaps) >= 2 and float(np.median(gaps)) < TWIN_RADII * r:
+                return other
+        return None
+
     def gate_of(self, label: str | None) -> int | None:
         return self.cfg.gates.routes.get(label) if label else None
 
@@ -196,7 +218,9 @@ class Sorter:
                 s = belt.s_mm(*tr.pos)
                 if not tr.classified and s >= tc.classify_mm:
                     tr.classified = True
-                    if (settled and tr.seen_locked and self.in_band(tr)
+                    if self._twin_of(tr, live) is not None:
+                        tr.done = True       # second circle on one smeared disk: skip it
+                    elif (settled and tr.seen_locked and self.in_band(tr)
                             and belt.s_mm(*tr.first[1:]) < tc.classify_mm):
                         events.append(self._classify(tr))
                 if s - r_mm > gc.positions_mm[-1] + gc.hold_mm:

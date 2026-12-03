@@ -15,10 +15,10 @@ The camera must see the classify line and both gate pivots. The host works out w
 
 How it works:
 
-1. **Detect.** `HoughCircles` finds each disk in the frame. The search always covers a wide radius range, so disks are still seen after the camera moves.
-2. **Learn scale and direction.** From moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. Once locked, only disks within 25% of the learned radius (`radius_tol`) are sorted; every moving disk keeps feeding the learning, so after a remount to a new height the scale re-learns by itself within about 8 disks. Press **r** to force it.
-3. **Track.** A centroid tracker follows each disk between frames and averages the **Lab** colour of its **centre** (the inner 50% of its radius), which avoids the rim, shadows and edge glare. Speed is measured over a time window.
-4. **Classify.** When a disk crosses the **classify line** (`classify_mm`, default 30 mm before the image centre), its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk is classified once.
+1. **Detect.** `HoughCircles` finds each disk within the belt area (`[detection] region`), using edges by brightness, by colour saturation, or both merged (`channel`; the rig uses `"both"`). The search always covers a wide radius range, so disks are still seen after the camera moves. Circles without a real edge most of the way round their rim (`min_rim`) are dropped, and circles closer than 1.5 radii count as one disk. A frame where more than 5% of the view is edges (a hand or sleeve over the camera) is skipped, because searching it can take seconds.
+2. **Learn scale and direction.** From moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. Once locked, only disks within 25% of the learned radius (`radius_tol`) are sorted; moving disks keep feeding the learning (see **Learning** below), so after a remount to a new height the scale re-learns by itself within about 8 disks. Press **r** to force it.
+3. **Track.** A centroid tracker follows each disk between frames and averages the **Lab** colour of its **centre** (the inner 50% of its radius), which avoids the rim, shadows and edge glare. Speed is measured over a time window. A disk too new to have a speed of its own, or lost for a few frames (motion blur), is predicted at the belt's current speed for up to 0.4 s. On a moving belt a disk is never matched behind where a lost one was last seen.
+4. **Classify.** When a disk crosses the **classify line** (`classify_mm`, default 30 mm before the image centre), its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk is classified once. A fast disk smeared into a capsule can get a circle at each end; a track that stays within 1.85 radii of an already-classified one is the same disk and is skipped, so it isn't sorted twice.
 5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
 6. **Send.** The host sends `G<mask>` to the ESP32 whenever the mask changes, and again every 0.2 s as a heartbeat. The board only moves the servos.
 
@@ -26,12 +26,14 @@ How it works:
 
 ## Setup
 
+Use **Python 3.14 from python.org** (3.11 or newer works for the sorter itself). On macOS 26 the launcher needs the Tk 9 that comes with it: with older Pythons' Tk 8.6, clicks in the launcher only register now and then.
+
 ```sh
 cd ~/disk-sorter
-python3.11 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
-.venv/bin/pytest            # 88 tests on synthetic images and simulated belts
+.venv/bin/pytest            # 202 tests on synthetic images, simulated belts and the launcher helpers
 ```
 
 **Windows** (in PowerShell, from the project folder; written from the code, not yet tried on a Windows PC). Install Python 3.11 or newer from python.org, then:
@@ -47,7 +49,7 @@ Wherever this README says `.venv/bin/python`, use `.venv\Scripts\python`. The bo
 
 **Camera permission (macOS):** the first run triggers a permission prompt for your terminal app. If it was denied, enable it in **System Settings → Privacy & Security → Camera**, then restart the terminal. Until then, OpenCV prints `not authorized to capture video`.
 
-**Find the EMEET's index.** This Mac also has a FaceTime camera and an iPhone Continuity Camera, and the numbering can change when devices come and go.
+**Find the EMEET's index.** This Mac also has a FaceTime camera and an iPhone Continuity Camera, and the numbering can change when devices come and go. On the rig the EMEET has been camera 0. The launcher's **Preview cameras** does the same as the command below.
 
 ```sh
 .venv/bin/python -m disk_sorter --list-cameras    # writes camera_0.jpg, camera_1.jpg, ...
@@ -67,7 +69,7 @@ Put the EMEET's number in `config.toml` → `[camera] index`, or pass `--camera 
 - **Don't power the servos from the C3's 5 V pin.** When an SG90/MG90 starts or stalls it can draw 0.5 to 1 A. Two of them on the Mac's USB port cause brown-outs, which show up as random resets and dropped serial. Put a 470 to 1000 µF capacitor across the servo supply.
 - A 3.3 V signal drives almost all hobby servos fine.
 - **Avoid these pins:** GPIO 2, 8 and 9 (strapping pins; 8 is also the onboard LED), and 18 and 19 (USB).
-- The C3 connects to the Mac by its USB-C port only. It appears as `/dev/cu.usbmodem*`.
+- The C3 connects to the Mac by its USB-C port only. It appears as `/dev/cu.usbmodem*` (`COM…` on Windows).
 
 ## Firmware
 
@@ -132,10 +134,13 @@ Samples are saved to `samples.json` after every change and loaded at startup.
 
 Double-click **`Disk Sorter.command`** in Finder (**`Disk Sorter.bat`** on Windows), or run `.venv/bin/python -m disk_sorter.gui`.
 Pick the camera (**Preview cameras** saves and opens a snapshot from each), the board port
-(or tick **No board**), then **Start**. The video still opens in its own window and the
+(the list shows USB serial ports, the ESP32 first; **↻** refreshes it; or tick **No board**),
+then **Start**. The video still opens in its own window and the
 keys there still work; the launcher's buttons send the same commands and its log shows
 the sorter's output. **Stop** (or closing the launcher) quits the sorter. Your choices are
-remembered in `.launcher.json`.
+remembered in `.launcher.json`. Lines worth noticing are shown in red: `stall at …`,
+warnings, `conflict at gate N`, board errors and the watchdog, and refused set-gates. The log
+keeps the newest 2,000 lines.
 
 **Set gate N here** (or `g` then the gate number in the video window): once the belt is
 locked, hold one disk at that gate's pivot and click. The gate moves to the disk at once
@@ -149,6 +154,7 @@ Redo step 4 whenever you move a gate. Steps 1 to 3 only need a re-check after yo
 
 1. **Fix the lighting first.** OpenCV on macOS can't lock exposure, white balance or focus on most webcams. The sorter tries anyway and prints a `warning: camera: could not set …` line for each control the driver refuses. Expect to see these, so stable lighting does the job instead: use diffuse LED light, shade the area from windows, and avoid overhead point lights that reflect off the disks. If your camera exposes UVC controls, a macOS UVC control app (for example the open-source *CameraController*) may be able to lock them. Set them before starting the sorter.
 2. **Point the camera** roughly straight down so the disks look round, not oval. Make sure the classify line and **both gates are inside the frame**. The belt direction can be anything: it is learned.
+   - **Set the belt area.** Put the belt's pixel box in `[detection] region` as `[x0, y0, x1, y1]` (the rig: `[315, 0, 985, 720]`). Without it, rails and wiring beside the belt slowed the rig to 4 fps and taught it false directions. Set it again whenever the camera moves.
 3. **Run `--calibrate`** and run some disks past. The overlay shows `LEARNING n/3`, then `locked r=… px/mm dir …°`. Check that the px/mm and direction look right.
    - If the learning picks the wrong radius or direction, pin them. For the radius, set `[detection] radius = "manual"` with `min_r` and `max_r`; the overlay's `suggest min_r=… max_r=…` line gives values. Set `min_dist` to about the disk diameter in pixels (2 × radius). For the direction, set `[tracking] direction` to `"down"`, `"up"`, `"left"`, `"right"` or an angle in degrees.
 4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A small shift from remounting the camera is tolerated. If a gate (plus room for the disk to pass) or the classify line falls outside the frame, the console and the overlay show a line like `warning: gate 2 at 90 mm is outside the view (max 74 mm)`.
@@ -162,6 +168,8 @@ Redo step 4 whenever you move a gate. Steps 1 to 3 only need a re-check after yo
 
 - **Belt stopped:** place several disks of *one* colour in view, at different spots in the frame, and press that colour's number. Repeat for each colour. Teach 5 to 10 disks per colour, spread over the frame, because the lighting varies across it.
 - **Belt running:** press **t** until the status line shows `TEACH ON CROSSING: yellow`. Run a batch of yellow disks; each one is taught as it crosses the line and is **not** sorted. Press **t** to move on to the next colour, and cycle back to off when done.
+  - This is the better way on the rig: each disk is taught as the camera sees it at the classify line, where it is later classified. Under the rig's lighting yellow is washed out to nearly white in the upper half of the view, and teaching it there is what makes it reliable.
+  - Teach only one colour per batch. A wrong sample is removed with **u** (one per press, newest first).
 
 **Judging separation:** in calibration mode, or by pressing **p**, you see two kinds of number:
 
@@ -188,15 +196,16 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 **Missed circles**
 - The learned radius may be wrong. Press **r** to relearn, or pin it with `[detection] radius = "manual"` and the `min_r`/`max_r` that `--calibrate` suggests.
 - Low contrast: on a grey belt, a disk with similar *brightness* to the belt has no edge in grayscale. Set `[detection] channel = "chroma"` to find disks by colour saturation instead, which suits saturated disks on a grey belt, or `"both"` to search each and merge them (used on the rig: dark blue and purple are as bright as the green belt, and glare turns yellow white).
-- Lower `param2` (for example to 22) to find more circles; raise it if circles appear where there are no disks.
-- Motion blur on a fast belt smears the edges. Add more light (the camera then uses a shorter exposure), or lower the resolution for a higher frame rate.
+- Lower `param1` (edge strength) and `param2` (votes) to find more circles; raise them if circles appear where there are no disks. The rig uses 60 and 20 (defaults 100 and 30).
+- Motion blur on a fast belt smears the edges. Add more light (the camera then uses a shorter exposure). Lowering the resolution doesn't raise the frame rate on the EMEET: it delivers 30 fps at every size. On the rig every disk was classified up to about 730 mm/s; above that is untested, and purple, found in the fewest frames, is likely to fail first.
 - Two touching disks can merge into one circle or into none. Space the disks out at the feeder.
 
 **A disk is sorted twice, or not at all**
 - Each track is classified once. If a disk is lost for longer than `max_missed_s`, or jumps further than `max_jump` (in disk diameters) from where it was predicted, it starts a new track. Raise `max_jump`, or improve the frame rate.
 - A disk first seen *past* the classify line is never classified, so it goes to the end bin. Keep the line well inside the frame.
+- A fast disk smeared into a capsule may get two circles. A second track within 1.85 radii of an already-classified one is treated as the same disk. If one disk is still sorted twice at high speed (the two circles are further apart), slow the belt.
 - The first ~3 disks after launch are for learning and go to the end bin. This is expected: wait for `locked`.
-- `RELEARNING (not sorting)` means recent disks don't match the learned size or direction, usually because the camera moved. It clears by itself after a few more disks. If it keeps flickering with the camera untouched, the disks' measured radius or travel direction is noisy.
+- `RELEARNING (not sorting)` means recent disks don't match the learned size or direction, usually because the camera moved. It clears by itself after a few more disks. If it keeps flickering with the camera untouched, the disks' measured radius or travel direction is noisy. Once colours are taught, only disks of a taught colour that were seen at least 5 times teach the belt, and disks going backwards on a settled belt are ignored, so hands, pushed disks and a reversed belt shouldn't trigger it.
 - A disk outside the learned size (radius ± `radius_tol`) shows `ignored r=NN` and is not sorted. If every disk shows it, the camera height changed: learning catches up within about 8 disks, or press **r**.
 
 **Disks reach the wrong bin, or a gate hits the disk**
@@ -209,6 +218,8 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 
 **Low frame rate, or false circles beside the belt**
 - Set `[detection] region` in `config.toml` to the belt, as `[x0, y0, x1, y1]` pixels. Anything outside it is ignored. Set it again after moving the camera. If the camera image is smaller than expected, the sorter stops with `region … is outside the camera image`.
+- The camera gives at most 30 fps. If one pass of the loop takes longer than a frame (33 ms), it waits for the next one and the rate drops to 15 fps. On the rig a pass takes about 20 ms: detection 8–10 ms, showing the window about 11–15 ms.
+- On a Mac laptop, plug in the charger and turn off Low Power Mode.
 
 **`VIEW BLOCKED OR TOO BUSY`**
 - More than 5% of the view is edges, usually a sleeve or hand close to the camera. Searching such a frame for circles can take seconds, so it is skipped and no disks are found in it. If it shows all the time, set `region` to the belt.
@@ -228,15 +239,18 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 config.toml                 tunables, loaded at startup (--config to use another file)
 src/disk_sorter/
   __main__.py               python -m disk_sorter entry point
-  app.py                    preview window, keys, calibration overlay
+  app.py                    preview window, keys, calibration overlay, stall log
+  gui.py                    launcher window: camera / board, buttons, log
   sorter.py                 per-frame pipeline: detect → track → classify → open gates
   calibration.py            learns disk radius, px/mm scale and belt direction
   gates.py                  which gates should be open, from disk positions
   camera.py                 capture and exposure / white balance / focus locking
-  detection.py              HoughCircles + centre Lab sampling
+  detection.py              belt region, gray/chroma/both edges, HoughCircles, rim check, centre Lab sampling
   classification.py         nearest-neighbour classifier, unknown threshold, samples.json
-  tracking.py               centroid tracker, time-window velocity
+  tracking.py               centroid tracker, time-window velocity, belt-speed prediction
   serial_out.py             G<mask> protocol and heartbeat, degrades gracefully without a port
 tests/                      pytest, synthetic coloured disks on grey
 firmware/                   PlatformIO project for the ESP32-C3 Super Mini
+docs/                       flowcharts (draw.io), launcher design and plan, project logs
+Disk Sorter.command / .bat  double-click to open the launcher (macOS / Windows)
 ```

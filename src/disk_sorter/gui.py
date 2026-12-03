@@ -59,6 +59,25 @@ def pick_port(current: str, ports: list[str]) -> str:
     return ports[0]
 
 
+MAX_LOG_LINES = 2000          # a long rig run prints thousands of lines
+_PROBLEMS = ("stall at", "warning", "conflict at", "board: err", "board: watchdog",
+             "could not", "camera returned no frame", "traceback", "error")
+
+
+def line_tag(text: str) -> str | None:
+    """"problem" for a sorter line worth noticing (a stall, a warning, a gate conflict,
+    a board error, a refused set-gate), else None."""
+    low = text.lower()
+    refused = (low.startswith("set gate: ")
+               and not low.startswith(("set gate: press", "set gate: cancelled")))
+    return "problem" if refused or any(p in low for p in _PROBLEMS) else None
+
+
+def lines_to_drop(n_lines: int, keep: int = MAX_LOG_LINES) -> int:
+    """How many of the oldest log lines to remove to keep at most `keep`."""
+    return max(0, n_lines - keep)
+
+
 def _defaults(default_camera: int) -> dict:
     return {"camera": default_camera, "port": "", "no_board": False, "calibrate": False}
 
@@ -215,7 +234,8 @@ class Launcher:
             button(3, f"Set gate {g} here", lambda g=g: self.proc.send(f"g{g}"), g)
 
         self.log = scrolledtext.ScrolledText(root, height=14, state="disabled",
-                                             font=("Menlo", 11))
+                                             font="TkFixedFont")
+        self.log.tag_configure("problem", foreground="#c0392b")
         self.log.pack(fill="both", expand=True, **pad)
 
         self.refresh_ports()
@@ -226,7 +246,10 @@ class Launcher:
     # --- actions -------------------------------------------------------------------
     def append(self, text: str):
         self.log.configure(state="normal")
-        self.log.insert("end", text + "\n")
+        self.log.insert("end", text + "\n", line_tag(text) or ())
+        drop = lines_to_drop(int(self.log.index("end-1c").split(".")[0]) - 1)
+        if drop:
+            self.log.delete("1.0", f"{drop + 1}.0")
         self.log.see("end")
         self.log.configure(state="disabled")
 
