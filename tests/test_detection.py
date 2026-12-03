@@ -44,6 +44,23 @@ def test_chroma_channel_finds_disk_as_bright_as_the_belt(cfg):
     assert abs(x - 320) <= 3 and abs(y - 240) <= 3
 
 
+def test_both_channels_find_what_either_one_alone_misses(cfg):
+    # Iso-luminant green: only "chroma" sees it. Washed-out white (yellow under glare on
+    # the rig): only "gray" sees it. Blue: both see it, and it must come out once.
+    frame = make_frame([(120, 240, (60, 140, 60)), (320, 240, (245, 245, 245)),
+                        (520, 240, "blue")])
+    cfg.detection.channel = "both"
+    found = sorted(detect_circles(frame, cfg.detection))
+    assert [(round(x, -1), round(y, -1)) for x, y, _ in found] == \
+        [(120, 240), (320, 240), (520, 240)]
+
+
+def test_both_is_a_valid_channel(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('[detection]\nchannel = "both"\n')
+    assert load_config(p).detection.channel == "both"
+
+
 def test_chroma_channel_finds_all_three_colours(cfg):
     cfg.detection.channel = "chroma"
     frame = make_frame([(120, 240, "yellow"), (320, 240, "purple"), (520, 240, "blue")])
@@ -137,7 +154,7 @@ def test_rim_check_removes_most_circles_on_a_brick_wall():
         unchecked = len(detect_circles(brick_wall(seed), c.detection))
         c.detection.min_rim = 0.5
         checked = len(detect_circles(brick_wall(seed), c.detection))
-        assert unchecked >= 20
+        assert unchecked >= 10      # 28-31 before overlapping fits were merged (SAME_DISK)
         assert checked <= 0.4 * unchecked, (seed, checked, unchecked)   # measured ~0.3
 
 
@@ -226,3 +243,18 @@ def test_textured_view_is_refused_before_the_slow_search(cfg, monkeypatch):
 def test_crowded_belt_is_not_too_busy(cfg):
     disks = [(x, y, "yellow") for x in range(60, 640, 100) for y in range(60, 480, 100)]
     assert len(detect(make_frame(disks), cfg.detection)) == len(disks)
+
+
+def test_one_circle_for_two_fits_on_one_blurred_disk():
+    """A fast disk is smeared to ~1.5 diameters; the brightness and colour searches can fit
+    a circle at each end, about one radius apart. Solid disks are at least a diameter
+    apart, so these are one disk (on the rig the second fit was sorted as another disk)."""
+    from disk_sorter.detection import drop_nested
+    assert drop_nested([(300, 400, 34), (300, 370, 35)]) == [(300, 400, 34)]
+    assert drop_nested([(300, 400, 34), (300, 352, 34)]) == [(300, 400, 34)]
+
+
+def test_touching_disks_are_still_two():
+    from disk_sorter.detection import drop_nested
+    assert drop_nested([(300, 400, 34), (300, 332, 34)]) == [(300, 400, 34), (300, 332, 34)]
+    assert drop_nested([(300, 400, 40), (300, 335, 32)]) == [(300, 400, 40), (300, 335, 32)]

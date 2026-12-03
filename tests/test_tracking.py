@@ -87,3 +87,53 @@ def test_velocity_window_fits_only_recent_points():
     assert track.velocity()[1] < 100                             # full window lags
     assert track.velocity(0.2, window_s=0.3)[1] == pytest.approx(120, abs=1)
     assert track.velocity(0.5, window_s=0.3) is None             # span too short
+
+
+FAST = (0.0, -1290.0)        # px/s up the image: ~43 px a frame, as on the rig
+
+
+def test_young_track_follows_the_belt_not_the_disk_behind_it():
+    """A one-frame-old track has no speed of its own. Matched to its last position it
+    grabbed the next disk coming in behind (25 px back) instead of itself (43 px on),
+    mixing two disks' colours."""
+    tr = CentroidTracker(TrackingConfig())
+    (a,) = tr.update([det(100, 300)], 0.0, JUMP, FAST)
+    seen = tr.update([det(100, 257), det(100, 325)], 1 / FPS, JUMP, FAST)
+    assert a.pos == (100, 257)
+    assert {s.id for s in seen} == {a.id, a.id + 1}
+
+
+def test_disk_missed_for_a_quarter_second_relinks_at_belt_speed():
+    tr = CentroidTracker(TrackingConfig())
+    v = (0.0, -900.0)                    # 30 px a frame
+    for i in range(3):
+        (a,) = tr.update([det(100, 600 - 30 * i)], i / FPS, JUMP, v)
+    for i in range(3, 11):               # 8 frames without a detection
+        tr.update([], i / FPS, JUMP, v)
+    (b,) = tr.update([det(100, 600 - 30 * 11)], 11 / FPS, JUMP, v)
+    assert b is a
+
+
+def test_moving_belt_never_matches_a_disk_behind_a_lost_one():
+    """A fast disk drops out; the next one enters close behind where it was last seen.
+    On a moving belt that can't be the same disk (belts don't run backwards), so it
+    must get its own track, leaving the lost one to be found again further on."""
+    tr = CentroidTracker(TrackingConfig())
+    v = (0.0, 650.0)                     # down the image, ~22 px a frame
+    for i in range(4):
+        (a,) = tr.update([det(100, 20 + 22 * i)], i / FPS, JUMP, v)
+    tr.update([], 4 / FPS, JUMP, v)
+    (b,) = tr.update([det(100, 40)], 5 / FPS, JUMP, v)    # 46 px behind a's last place
+    assert b is not a
+    (c, ) = [s for s in tr.update([det(100, 62), det(100, 20 + 22 * 7)], 6 / FPS, JUMP, v)
+             if s is a]
+    assert c.pos == (100, 20 + 22 * 7)
+
+
+def test_stopped_belt_still_finds_a_disk_where_it_was():
+    tr = CentroidTracker(TrackingConfig())
+    for i in range(10):
+        (a,) = tr.update([det(100, 100)], i / FPS, JUMP, (0.0, 0.0))
+    tr.update([], 10 / FPS, JUMP, (0.0, 0.0))
+    (b,) = tr.update([det(98, 96)], 11 / FPS, JUMP, (0.0, 0.0))
+    assert b is a

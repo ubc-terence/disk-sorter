@@ -16,10 +16,10 @@
         <mxCell id="s0" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;arcSize=50;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;A disk rides along the conveyor belt&lt;/b&gt;&lt;br&gt;under the camera" vertex="1">
           <mxGeometry height="60" width="300" x="360" y="20" as="geometry" />
         </mxCell>
-        <mxCell id="s1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;1. Spot the disks&lt;/b&gt;&lt;br&gt;Find round shapes on the belt.&lt;br&gt;Skip the frame if a sleeve blocks the view" vertex="1">
+        <mxCell id="s1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;1. Spot the disks&lt;/b&gt;&lt;br&gt;Find round shapes on the belt, by brightness and by colour.&lt;br&gt;Skip the frame if a sleeve blocks it" vertex="1">
           <mxGeometry height="90" width="300" x="360" y="120" as="geometry" />
         </mxCell>
-        <mxCell id="s2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;2. Follow each disk&lt;/b&gt;&lt;br&gt;Track it from frame to frame,&lt;br&gt;so we know where it is and how fast it moves" vertex="1">
+        <mxCell id="s2" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;2. Follow each disk&lt;/b&gt;&lt;br&gt;Track it frame to frame at the belt’s speed,&lt;br&gt;so a fast, blurred disk isn’t lost" vertex="1">
           <mxGeometry height="90" width="300" x="360" y="230" as="geometry" />
         </mxCell>
         <mxCell id="q1" parent="1" style="whiteSpace=wrap;html=1;fontSize=14;spacing=8;rhombus;fillColor=#fff2cc;strokeColor=#d6b656;" value="Does the app know the&lt;br&gt;camera’s height and angle yet?" vertex="1">

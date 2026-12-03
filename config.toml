@@ -34,7 +34,10 @@ blur = 5               # median blur kernel, odd
 # Image the circle finder looks at. "gray" finds edges by brightness; it misses a disk
 # as bright as the belt. "chroma" finds edges by colour saturation: best on a grey
 # belt with saturated disks, and less bothered by glare and shadows.
-channel = "gray"
+channel = "both"       # default "gray"
+# "both" searches each and merges them: on this rig dark blue and purple are as bright as
+# the green belt (gray alone found them in 0-60% of fast frames) and glare turns yellow
+# white (chroma alone can lose it). About 6 ms more per frame than gray.
 centre_frac = 0.5      # sample the inner fraction of the radius only (avoids edges and shadows)
 # Keep a circle only if at least this fraction of its rim has a real edge running round
 # it (points off the frame count as missing). Measured top-down with a handheld phone:

@@ -14,6 +14,7 @@ def test_repo_config_matches_defaults():
     cfg = load_config(ROOT / "config.toml")
     d = Config().detection
     cfg.detection.region, cfg.detection.param1, cfg.detection.param2 = [], d.param1, d.param2
+    cfg.detection.channel = d.channel
     assert cfg == Config()
 
 

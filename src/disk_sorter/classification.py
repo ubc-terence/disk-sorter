@@ -69,18 +69,20 @@ class Classifier:
         """Spread within each class and the closest gap between classes.
 
         If a class's spread approaches its gap to another class, the two will be
-        confused; the unknown threshold should sit between the two numbers.
+        confused; the unknown threshold should sit between the two numbers. Vectorised:
+        the overlay shows it every frame, and pair by pair it took 13 ms at 125 samples.
         """
-        groups = {c: self.labs[[l == c for l in self.labels]] for c in self.classes}
-        spread = {}
-        for c, g in groups.items():
-            if len(g):
-                spread[c] = max(self.distance(s, g.mean(axis=0)) for s in g)
+        labels = np.array(self.labels)
+        groups = {c: self.labs[labels == c] for c in self.classes} if self.labels else \
+            {c: self.labs[:0] for c in self.classes}
+        spread = {c: float(np.sqrt((self.weights * (g - g.mean(axis=0)) ** 2).sum(1)).max())
+                  for c, g in groups.items() if len(g)}
         gaps = {}
         for a, b in combinations(self.classes, 2):
             ga, gb = groups[a], groups[b]
             if len(ga) and len(gb):
-                gaps[(a, b)] = min(self.distance(p, q) for p in ga for q in gb)
+                d = (self.weights * (ga[:, None, :] - gb[None, :, :]) ** 2).sum(-1)
+                gaps[(a, b)] = float(np.sqrt(d.min()))
         return spread, gaps
 
     def save(self, path):

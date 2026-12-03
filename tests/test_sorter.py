@@ -386,3 +386,85 @@ def test_no_routing_while_relearning_after_a_remount(taught, n_old):
     assert sorter.calibration.settled
     assert sorter.calibration.radius_px == pytest.approx(r2, abs=2)
     assert any(e.gate == 1 for e in events_seen), "sorting never resumed"
+
+
+def test_hands_and_untaught_things_do_not_teach_the_belt(taught):
+    """Once colours are taught, only disks of a taught colour feed belt learning: on the
+    rig, fingers moving across the view were read as disks going the wrong way and
+    unsettled the belt (nothing sorted until it relearned)."""
+    sorter = make_sorter(taught)
+    r, angle = 40, 90
+    disks = lineup(LEARNERS, r)
+    log = run(sorter, disks, angle, r, ppf(r), frames_until(disks, angle, r, ppf(r), 60))
+    assert sorter.calibration.locked and sorter.settled
+    t0 = len(log) / FPS
+    for k in range(60):                  # two green things drift across, upstream
+        frame = make_frame([(100 + 5 * k, 60, "green"), (560 - 5 * k, 150, "green")], r=r,
+                           seed=k)
+        sorter.process(frame, t0 + k / FPS)
+    assert sorter.settled
+    assert sorter.calibration.angle_deg == pytest.approx(angle, abs=5)
+
+
+def test_before_teaching_any_disk_teaches_the_belt():
+    sorter = Sorter(Config(), Classifier(CLASSES, unknown_threshold=20), FakeOut())
+    r, angle = 40, 90
+    disks = lineup(["green"] * 3, r)
+    run(sorter, disks, angle, r, ppf(r), frames_until(disks, angle, r, ppf(r), 60))
+    assert sorter.calibration.locked
+
+
+def test_fast_disks_missed_near_the_line_are_still_classified(taught):
+    """At speed, motion blur makes detection drop out for several frames. A disk lost
+    just before the classify line must be picked up again as the same disk (so it is
+    classified) by predicting it at the belt's speed."""
+    sorter = make_sorter(taught)
+    r, angle = 40, 90
+    speed = ppf(r, 200.0)                 # ~22 px a frame
+    colours = ["yellow", "purple", "blue", "yellow", "blue", "purple"]
+    disks = learners_then(colours, r, gap_mm=60.0, spacing_mm=60.0)
+    labels = []
+    for i in range(frames_until(disks, angle, r, speed, 60)):
+        layout = belt_layout(disks, angle, belt_travel(i, speed))
+        shown = [(x, y, c) for k, (x, y, c, s) in enumerate(layout)
+                 if -r < x < 640 + r and -r < y < 480 + r
+                 and not (k >= len(LEARNERS) and -50 <= s / ppm(r) <= -5)]
+        frame = make_frame(shown, r=r, seed=i % 8)   # each routed disk hidden ~7 frames
+        labels += [e.label for e in sorter.process(frame, i / FPS)]
+    assert labels == colours
+
+
+def lock_then(sorter, r=40, angle=90):
+    disks = lineup(LEARNERS, r)
+    log = run(sorter, disks, angle, r, ppf(r), frames_until(disks, angle, r, ppf(r), 60))
+    assert sorter.calibration.locked and sorter.settled
+    return len(log) / FPS
+
+
+def test_disks_pushed_backwards_do_not_relearn_the_belt(taught):
+    """On the rig a column of disks was pushed backwards (a jam or the belt reversed):
+    they outvoted the learned direction and nothing sorted for 30 s."""
+    sorter = make_sorter(taught)
+    t0 = lock_then(sorter)
+    for k in range(40):                  # three yellow disks drift back up the belt
+        frame = make_frame([(150, 180 - 3 * k, "yellow"), (320, 190 - 3 * k, "yellow"),
+                            (490, 175 - 3 * k, "yellow")], r=40, seed=k)
+        sorter.process(frame, t0 + k / FPS)
+    assert sorter.settled
+    assert sorter.calibration.angle_deg == pytest.approx(90, abs=5)
+
+
+def test_disks_seen_only_briefly_do_not_teach_the_belt(taught):
+    """A fast blurred disk seen in 2-3 frames gives a noisy size; two of those in a row
+    unsettled the belt on the rig. A disk needs 5 detections to teach the belt."""
+    sorter = make_sorter(taught)
+    t0 = lock_then(sorter)
+    k = 0
+    for _ in range(2):                   # a 20%-too-big disk crossing in 3 frames, twice
+        for y in (20, 68, 116):
+            sorter.process(make_frame([(320, y, "purple")], r=48, seed=k), t0 + k / FPS)
+            k += 1
+        for _ in range(35):              # then 1.2 s of empty belt so its track expires
+            sorter.process(make_frame([], r=48, seed=k), t0 + k / FPS)
+            k += 1
+    assert sorter.settled

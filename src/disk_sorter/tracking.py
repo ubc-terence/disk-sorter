@@ -12,7 +12,11 @@ import numpy as np
 
 from .config import TrackingConfig
 
-PREDICT_CAP_S = 0.2   # a lost track is looked for near where it was, not extrapolated further
+# A lost track is predicted this long after it was last seen, then looked for where it
+# stopped. On the rig fast disks dropped out for up to ~8 frames (0.27 s) near the line.
+PREDICT_CAP_S = 0.4
+MOVING_PX_S = 30.0    # belt faster than this (1 px a frame) counts as moving
+BEHIND_PX = 10.0      # how far behind its last place a disk may be matched (jitter)
 HISTORY = 60          # radii/labs kept per track (~2 s at 30 fps); a stopped disk can't grow them
 
 
@@ -65,10 +69,13 @@ class Track:
         t = t - t[0]
         return float(np.polyfit(t, x, 1)[0]), float(np.polyfit(t, y, 1)[0])
 
-    def predict(self, t):
-        """Position at time t; extrapolation stops PREDICT_CAP_S after last_seen."""
+    def predict(self, t, fallback_velocity=None):
+        """Position at time t; extrapolation stops PREDICT_CAP_S after last_seen. A track
+        too young to have a speed of its own moves at fallback_velocity (the belt's)."""
         x, y = self.pos
         v = self.velocity()
+        if v is None:
+            v = fallback_velocity
         if v is None:
             return x, y
         dt = min(t, self.last_seen + PREDICT_CAP_S) - self.points[-1][0]
@@ -94,15 +101,25 @@ class CentroidTracker:
         tr.labs.append(lab)
         tr.last_seen = t
 
-    def update(self, detections, t, max_jump_px: float):
-        """Feed one frame of [(x, y, r, lab)]; return the tracks seen this frame."""
+    def update(self, detections, t, max_jump_px: float, belt_velocity=None):
+        """Feed one frame of [(x, y, r, lab)]; return the tracks seen this frame.
+        belt_velocity (px/s), if known, predicts tracks too young for a speed of their
+        own: a fast disk crosses the view in about 0.5 s, and its own fit needs 0.3 s."""
         self.tracks = [tr for tr in self.tracks if t - tr.last_seen <= self.cfg.max_missed_s]
+        # A disk is also looked for where it was last seen (a belt that stopped while
+        # it was lost), but on a moving belt not behind there: on the rig the next fast
+        # disk entering behind a lost one took over its track.
+        bv = belt_velocity
+        speed = float(np.hypot(*bv)) if bv is not None else 0.0
+        ux, uy = (bv[0] / speed, bv[1] / speed) if speed > MOVING_PX_S else (0.0, 0.0)
         pairs = []
         for ti, tr in enumerate(self.tracks):
-            px, py = tr.predict(t)
+            px, py = tr.predict(t, belt_velocity)
             lx, ly = tr.pos
             for di, (x, y, _, _) in enumerate(detections):
-                d = min(np.hypot(x - px, y - py), np.hypot(x - lx, y - ly))
+                d = np.hypot(x - px, y - py)
+                if (x - lx) * ux + (y - ly) * uy >= -BEHIND_PX:
+                    d = min(d, np.hypot(x - lx, y - ly))
                 if d <= max_jump_px:
                     pairs.append((d, ti, di))
         matched_t, matched_d, seen = set(), set(), []
