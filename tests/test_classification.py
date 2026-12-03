@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from conftest import make_frame
@@ -80,3 +81,33 @@ def test_separation_report(taught):
     spread, gaps = taught.separation()
     assert set(spread) == set(CLASSES)
     assert min(gaps.values()) > taught.unknown_threshold
+
+
+def brute_separation(clf):
+    groups = {c: [l for l, k in zip(clf.labs, clf.labels) if k == c] for c in clf.classes}
+    spread = {c: max(clf.distance(s, np.mean(g, axis=0)) for s in g)
+              for c, g in groups.items() if g}
+    gaps = {(a, b): min(clf.distance(p, q) for p in groups[a] for q in groups[b])
+            for i, a in enumerate(clf.classes) for b in clf.classes[i + 1:]
+            if groups[a] and groups[b]}
+    return spread, gaps
+
+
+def test_separation_is_fast_with_many_samples_and_unchanged():
+    """The calibration overlay prints this every frame: with 125 samples it took 13 ms
+    and pushed the loop past one camera frame (30 -> 15 fps)."""
+    import time
+    rng = np.random.default_rng(0)
+    clf = Classifier(CLASSES)
+    for k, c in enumerate(CLASSES):
+        clf.teach(rng.normal((50 + 20 * k, 10 * k, -10 * k), 3, (150, 3)), c)
+    clf.teach([(1.0, 2.0, 3.0)], "yellow")
+    t = time.perf_counter()
+    spread, gaps = clf.separation()
+    assert time.perf_counter() - t < 0.005
+    want_spread, want_gaps = brute_separation(clf)
+    assert spread.keys() == want_spread.keys() and gaps.keys() == want_gaps.keys()
+    for k in want_spread:
+        assert spread[k] == pytest.approx(want_spread[k])
+    for k in want_gaps:
+        assert gaps[k] == pytest.approx(want_gaps[k])

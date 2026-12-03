@@ -55,16 +55,16 @@
         <mxCell id="B" parent="1" style="swimlane;startSize=34;html=1;fontSize=15;fillColor=#fdf6e3;rounded=1;" value="Per frame — Sorter.process(frame, t)  (sorter.py)" vertex="1">
           <mxGeometry height="1500" width="640" x="720" y="40" as="geometry" />
         </mxCell>
-        <mxCell id="b1" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;detect()&lt;/b&gt; — detection.py&lt;br&gt;crop to [detection] region (the belt)&lt;br&gt;HoughCircles 8 px … ¼ region, min_dist 1.5 × learned r&lt;br&gt;drop_nested: one circle per disk · rim_support ≥ min_rim&lt;br&gt;→ (x, y, r, Lab at centre), whole-frame px" vertex="1">
+        <mxCell id="b1" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;detect()&lt;/b&gt; — detection.py&lt;br&gt;crop to [detection] region (the belt)&lt;br&gt;HoughCircles on gray / chroma / both (channel), 8 px … ¼ region&lt;br&gt;drop_nested: centres &amp;lt; 1.5 r apart = one disk · rim ≥ min_rim&lt;br&gt;→ (x, y, r, Lab at centre), whole-frame px" vertex="1">
           <mxGeometry height="100" width="340" x="40" y="50" as="geometry" />
         </mxCell>
         <mxCell id="b1x" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;View blocked or too busy&lt;/b&gt;&lt;br&gt;edges &amp;gt; 5 % of the region&lt;br&gt;→ skip the search, no detections&lt;br&gt;(a sleeve took 5.6 s before this)" vertex="1">
           <mxGeometry height="80" width="215" x="405" y="60" as="geometry" />
         </mxCell>
-        <mxCell id="b2" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;tracker.update()&lt;/b&gt;&lt;br&gt;tracking.py: match within max_jump × diameter&lt;br&gt;re-link tracks lost &amp;lt; max_missed_s · expire old&lt;br&gt;new track: seen_locked = calibration.locked" vertex="1">
+        <mxCell id="b2" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;tracker.update()&lt;/b&gt; tracking.py, within max_jump × diam.&lt;br&gt;predict at own speed, else belt speed (≤ 0.4 s lost)&lt;br&gt;moving belt: never match behind a lost disk&lt;br&gt;expire after max_missed_s · new: seen_locked" vertex="1">
           <mxGeometry height="75" width="340" x="40" y="175" as="geometry" />
         </mxCell>
-        <mxCell id="b3" parent="B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="for each live track:&lt;br&gt;moved ≥ 1 diameter&lt;br&gt;and not yet contributed?" vertex="1">
+        <mxCell id="b3" parent="B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="live track moved ≥ 1 diam.,&lt;br&gt;seen ≥ 5×, not contributed,&lt;br&gt;taught colour (if any), not&lt;br&gt;backwards on a settled belt?" vertex="1">
           <mxGeometry height="110" width="300" x="60" y="270" as="geometry" />
         </mxCell>
         <mxCell id="b4" parent="B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="settled, in size band&lt;br&gt;and at/after gate 1 − 1 diameter?" vertex="1">
@@ -73,7 +73,7 @@
         <mxCell id="b4n" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;calibration.add()&lt;/b&gt;&lt;br&gt;calibration.py: radius, net displacement&lt;br&gt;rolling window 15" vertex="1">
           <mxGeometry height="80" width="220" x="400" y="425" as="geometry" />
         </mxCell>
-        <mxCell id="b5" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;BeltCalibration&lt;/b&gt;&lt;br&gt;radius = median · direction = circular medoid&lt;br&gt;locked ≥ 3 contributions (or pinned)&lt;br&gt;settled = most of last 3 agree (±10 % r, ±15°)&lt;br&gt;BeltFrame: u, s mm from centre, px/mm" vertex="1">
+        <mxCell id="b5" parent="B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;BeltCalibration&lt;/b&gt;&lt;br&gt;radius = median · direction = circular medoid&lt;br&gt;locked ≥ 3 contributions (or pinned)&lt;br&gt;settled = most of last 3 agree (±15 % r, ±15°)&lt;br&gt;BeltFrame: u, s mm from centre, px/mm" vertex="1">
           <mxGeometry height="100" width="340" x="40" y="550" as="geometry" />
         </mxCell>
         <mxCell id="b6" parent="B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="locked?" vertex="1">

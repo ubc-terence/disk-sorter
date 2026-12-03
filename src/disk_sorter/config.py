@@ -201,6 +201,6 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
                         and 0 <= g[0] < g[2] and 0 <= g[1] < g[3]):
         raise ValueError("[detection] region must be [] or [x0, y0, x1, y1] in whole pixels, "
                          f"with x0 < x1 and y0 < y1, got {g!r}")
-    if cfg.detection.channel not in ("gray", "chroma"):
-        raise ValueError("[detection] channel must be gray or chroma")
+    if cfg.detection.channel not in ("gray", "chroma", "both"):
+        raise ValueError("[detection] channel must be gray, chroma or both")
     return cfg

@@ -11,7 +11,7 @@ from .config import DetectionConfig, TrackingConfig
 _NAMED_ANGLES = {"right": 0.0, "down": 90.0, "left": 180.0, "up": 270.0}
 # A recent disk agrees with the lock if its radius is within this fraction of the learned
 # radius and its direction within this many degrees of the learned direction.
-AGREE_RADIUS_TOL = 0.10
+AGREE_RADIUS_TOL = 0.15     # rig: blue reads ~10% bigger than yellow and purple
 AGREE_ANGLE_DEG = 15.0
 
 

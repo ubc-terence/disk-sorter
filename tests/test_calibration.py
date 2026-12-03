@@ -131,8 +131,16 @@ def test_rotation_only_remount_unsettles():
 def test_small_height_change_inside_the_band_unsettles():
     cal = make()
     feed(cal, 5, 40, 90)
-    feed(cal, 2, 46, 90)                 # 15% bigger: still inside radius_tol 25%
+    feed(cal, 2, 48, 90)                 # 20% bigger: still inside radius_tol 25%
     assert cal.settled is False
+
+
+def test_a_colour_that_looks_a_little_bigger_does_not_unsettle():
+    # On the rig blue disks measure 32 px against 29 for yellow and purple (dark rim).
+    cal = make()
+    feed(cal, 5, 29, 90)
+    feed(cal, 2, 32.5, 90)               # 12% bigger
+    assert cal.settled is True
 
 
 def test_one_odd_disk_does_not_unsettle():

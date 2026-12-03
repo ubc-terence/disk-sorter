@@ -19,15 +19,22 @@ def in_radius_band(r, learned_r, cfg: DetectionConfig):
     return learned_r * (1 - cfg.radius_tol) <= r <= learned_r * (1 + cfg.radius_tol)
 
 
+# Circles whose centres are closer than this many radii are one disk. Touching disks are
+# 2 radii apart; a fast disk smeared to ~1.5 diameters gets two fits ~1 radius apart.
+SAME_DISK = 1.5
+
+
 def drop_nested(circles):
     """Keep one circle per disk. A real disk's top face, side wall and shadow each give a
     circular edge, so HoughCircles returns several near-concentric circles per disk
     (7-9 on the rig before the belt locks, when min_dist is small). Solid disks can't
     sit inside each other, so a circle whose centre lies inside a stronger one is a
-    duplicate. HoughCircles lists circles strongest first; the first one is kept."""
+    duplicate, and so is one closer than SAME_DISK radii (two fits on one blurred disk).
+    HoughCircles lists circles strongest first; the first one is kept."""
     kept = []
     for x, y, r in circles:
-        if all((x - kx) ** 2 + (y - ky) ** 2 >= max(r, kr) ** 2 for kx, ky, kr in kept):
+        if all((x - kx) ** 2 + (y - ky) ** 2 >= (SAME_DISK * max(r, kr)) ** 2
+               for kx, ky, kr in kept):
             kept.append((x, y, r))
     return kept
 
@@ -92,24 +99,34 @@ def detect_circles(bgr, cfg: DetectionConfig, learned_r=None, filter_radius=True
     and (unless filter_radius is False) only circles within learned_r * (1 +/- radius_tol)
     are kept.
     """
-    gray = cv2.medianBlur(edge_image(bgr, cfg.channel), cfg.blur)
-    check_edges(gray, cfg)
+    channels = ("gray", "chroma") if cfg.channel == "both" else (cfg.channel,)
+    images = [cv2.medianBlur(edge_image(bgr, ch), cfg.blur) for ch in channels]
+    for img in images:
+        check_edges(img, cfg)
+    h, w = images[0].shape[:2]
     if cfg.radius == "auto":
-        min_r, max_r = cfg.search_min_r, min(gray.shape[:2]) // 4
+        min_r, max_r = cfg.search_min_r, min(h, w) // 4
         min_dist = 1.5 * learned_r if learned_r else cfg.search_min_r * 2
     else:
         min_r, max_r, min_dist = cfg.min_r, cfg.max_r, cfg.min_dist
-    circles = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, dp=cfg.dp,
-                               minDist=min_dist, param1=cfg.param1,
-                               param2=cfg.param2, minRadius=min_r, maxRadius=max_r)
-    if circles is None:
-        return []
-    found = drop_nested([(int(x), int(y), int(r))
-                         for x, y, r in np.round(circles[0]).astype(int)])
+    raw, source = [], {}
+    for img in images:
+        circles = cv2.HoughCircles(img, cv2.HOUGH_GRADIENT, dp=cfg.dp,
+                                   minDist=min_dist, param1=cfg.param1,
+                                   param2=cfg.param2, minRadius=min_r, maxRadius=max_r)
+        if circles is not None:
+            for x, y, r in np.round(circles[0]).astype(int):
+                c = (int(x), int(y), int(r))
+                raw.append(c)
+                source.setdefault(c, img)
+    # "both": a disk either channel finds, once. On the rig, dark blue and purple are as
+    # bright as the green belt (gray found them in 0-60% of fast frames, chroma 86-100%)
+    # while glare washes yellow out to white, which only gray sees.
+    found = drop_nested(raw)
     # After de-duplication, so only the few survivors are scored; measured on the rig this
     # order also removes more background (2.0 vs 5.7 hits/frame) with no disk lost.
     if cfg.min_rim > 0:
-        found = [c for c in found if rim_support(gray, *c) >= cfg.min_rim]
+        found = [c for c in found if rim_support(source[c], *c) >= cfg.min_rim]
     if cfg.radius == "auto" and learned_r and filter_radius:
         found = [c for c in found if in_radius_band(c[2], learned_r, cfg)]
     return found

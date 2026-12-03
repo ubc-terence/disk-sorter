@@ -22,7 +22,7 @@ How it works:
 5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
 6. **Send.** The host sends `G<mask>` to the ESP32 whenever the mask changes, and again every 0.2 s as a heartbeat. The board only moves the servos.
 
-**Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera). If the camera is moved mid-run (a new height, angle or both), the overlay shows `RELEARNING (not sorting)` as soon as most of the last 3 disks disagree with what was learned (radius off by more than 10%, or direction off by more than 15°). Until the learning follows the new disks, nothing is routed and disks go to the end bin. A belt stopped right after a remount relearns nothing, so press **r** once it runs again.
+**Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera). If the camera is moved mid-run (a new height, angle or both), the overlay shows `RELEARNING (not sorting)` as soon as most of the last 3 disks disagree with what was learned (radius off by more than 15%, or direction off by more than 15°). Once colours are taught, only disks of a taught colour count, so hands and other objects in view don't cause a relearn; a disk must be seen at least 5 times to count, and disks going backwards on a settled belt (a jam, or the belt reversed) are ignored. A camera turned by more than 90° is therefore not noticed: press **r** after such a remount. Until the learning follows the new disks, nothing is routed and disks go to the end bin. A belt stopped right after a remount relearns nothing, so press **r** once it runs again.
 
 ## Setup
 
@@ -187,7 +187,7 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 
 **Missed circles**
 - The learned radius may be wrong. Press **r** to relearn, or pin it with `[detection] radius = "manual"` and the `min_r`/`max_r` that `--calibrate` suggests.
-- Low contrast: on a grey belt, a disk with similar *brightness* to the belt has no edge in grayscale. Set `[detection] channel = "chroma"` to find disks by colour saturation instead, which suits saturated disks on a grey belt.
+- Low contrast: on a grey belt, a disk with similar *brightness* to the belt has no edge in grayscale. Set `[detection] channel = "chroma"` to find disks by colour saturation instead, which suits saturated disks on a grey belt, or `"both"` to search each and merge them (used on the rig: dark blue and purple are as bright as the green belt, and glare turns yellow white).
 - Lower `param2` (for example to 22) to find more circles; raise it if circles appear where there are no disks.
 - Motion blur on a fast belt smears the edges. Add more light (the camera then uses a shorter exposure), or lower the resolution for a higher frame rate.
 - Two touching disks can merge into one circle or into none. Space the disks out at the feeder.

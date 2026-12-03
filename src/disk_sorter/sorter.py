@@ -23,6 +23,9 @@ DEFAULT_R_PX = 20   # match radius before anything is known about the disks
 # gets its full lead within ~0.3 s instead of waiting for the speed window to age out.
 LEAD_WINDOW_S = 0.3
 LEAD_MIN_SPAN_S = 0.2
+# A disk teaches the belt only once seen this often: a fast disk seen 2-3 times gives a
+# blurred, noisy size, and two of those in a row unsettled the belt on the rig.
+LEARN_MIN_DETECTIONS = 5
 
 
 def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
@@ -74,6 +77,7 @@ class Sorter:
         self.settled = False                 # locked and recent disks agree with the lock
         self.view_warnings: list[str] = []   # gates / classify line outside the view
         self.view_busy = False               # latest frame not searched: camera blocked
+        self.belt_velocity = None            # px/s, from recent disks; predicts young tracks
 
     def reset_learning(self):
         """Forget the learned scale/direction and every track (e.g. after a remount)."""
@@ -84,6 +88,7 @@ class Sorter:
         self.settled = False
         self.mask, self.conflicts = 0, []
         self.view_warnings = []
+        self.belt_velocity = None
 
     def in_band_radius(self, r: float) -> bool:
         """True if r is the learned disk size (always, until learned or if manual)."""
@@ -97,6 +102,14 @@ class Sorter:
         feeds learning, so a remount to a new height re-converges by itself."""
         return self.in_band_radius(tr.radius)
 
+    def is_taught_colour(self, tr: Track) -> bool:
+        """True if the track looks like a taught colour, or nothing is taught yet. Only
+        these feed belt learning: fingers moving across the view were read as disks
+        going the wrong way and unsettled the belt."""
+        if not self.classifier.labels:
+            return True
+        return self.classifier.classify(tr.mean_lab)[0] != UNKNOWN
+
     @staticmethod
     def lead_speed_mm_s(tr: Track, belt: BeltFrame) -> float | None:
         """Speed along the belt for the gate lead, mm/s: the larger of the full-window and
@@ -104,6 +117,21 @@ class Sorter:
         fits = [tr.velocity(), tr.velocity(LEAD_MIN_SPAN_S, LEAD_WINDOW_S)]
         along = [float(np.dot(v, belt.u)) / belt.px_per_mm for v in fits if v is not None]
         return max(along) if along else None
+
+    def _belt_velocity(self, t):
+        """Belt velocity in px/s: the learned direction times the median speed along it of
+        recently seen in-band disks with a short speed fit. Keeps the last value while no
+        disk has one; None until the belt is learned."""
+        belt = self.belt
+        if belt is None:
+            return None
+        speeds = [float(np.dot(v, belt.u)) for tr in self.tracker.tracks
+                  if t - tr.last_seen < 0.1 and self.in_band(tr)
+                  and (v := tr.velocity(LEAD_MIN_SPAN_S / 2, LEAD_WINDOW_S)) is not None]
+        if not speeds:
+            return self.belt_velocity
+        s = float(np.median(speeds))
+        return (s * belt.u[0], s * belt.u[1])
 
     def gate_of(self, label: str | None) -> int | None:
         return self.cfg.gates.routes.get(label) if label else None
@@ -125,7 +153,9 @@ class Sorter:
                                   if self.detections else DEFAULT_R_PX)
         # Keyed on the track's own id: id(track) is reused once an expired Track is freed.
         known = {tr.id for tr in self.tracker.tracks}
-        seen = self.tracker.update(self.detections, t, tc.max_jump * 2 * scale)
+        self.belt_velocity = self._belt_velocity(t)
+        seen = self.tracker.update(self.detections, t, tc.max_jump * 2 * scale,
+                                   self.belt_velocity)
         for tr in seen:
             if tr.id not in known:
                 tr.seen_locked = cal.locked
@@ -144,6 +174,12 @@ class Sorter:
         for tr in live:
             if tr.contributed or np.hypot(*tr.displacement) < 2 * tr.radius:
                 continue
+            if not self.is_taught_colour(tr):
+                continue             # a hand or other object: may still be a disk later
+            if len(tr.radii) < LEARN_MIN_DETECTIONS:
+                continue             # too few (blurred) sightings for a reliable size
+            if belt is not None and np.dot(tr.displacement, belt.u) < 0:
+                continue             # going backwards on a settled belt: a jam or a push
             if belt is None or not self.in_band(tr) or belt.s_mm(*tr.pos) < learn_before:
                 cal.add(tr.radius, tr.displacement)
                 tr.contributed = True
