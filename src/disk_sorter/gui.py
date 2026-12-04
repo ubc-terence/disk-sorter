@@ -5,8 +5,10 @@ sends it the same commands as the keys, and shows its console output.
 """
 import glob
 import json
+import math
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -59,9 +61,71 @@ def pick_port(current: str, ports: list[str]) -> str:
     return ports[0]
 
 
+def servo_line(gate: int, rest: int, divert_angle: int, divert: bool) -> str:
+    """The sorter command that sets a gate's angles and shows one of them
+    (the divert angle if divert, else the rest angle)."""
+    return f"servo {gate} {rest} {divert_angle} {'divert' if divert else 'rest'}"
+
+
+def parse_angle(text: str) -> int | None:
+    """A whole angle 0..180 from a box, or None."""
+    text = text.strip()
+    if not text.isdigit():
+        return None
+    v = int(text)
+    return v if v <= 180 else None
+
+
+def gate_line(gate: int, mm: float, in_s: float | None = None,
+              out_s: float | None = None) -> str:
+    """The sorter command that puts a gate at mm (and sets its arm times, if given)."""
+    times = f" {in_s:g} {out_s:g}" if in_s is not None and out_s is not None else ""
+    return f"gate {gate} {mm:.1f}{times}"
+
+
+def parse_mm(text: str) -> float | None:
+    """A finite distance in mm from a box, or None."""
+    try:
+        v = float(text.strip())
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def gate_set_message(text: str) -> bool:
+    """True for the sorter's line saying a gate position was saved."""
+    return re.match(r"gate \d+ set to ", text) is not None
+
+
+def set_gate_in_file(config_path: str, gate: int, mm: float, in_s: float | None = None,
+                     out_s: float | None = None) -> str:
+    """With the sorter stopped: put gate `gate` at mm (and set its arm times, if given)
+    in config_path, checked as the sorter would. Returns the message to log."""
+    from .config import load_config, save_gate_position
+    try:
+        cfg = load_config(config_path)
+    except (OSError, ValueError) as e:
+        return f"set gate: could not read {config_path}: {e}"
+    return save_gate_position(cfg, gate, round(mm, 1), config_path, in_s, out_s)
+
+
+def save_lines(boxes: list[tuple[str, str]]) -> list[str] | None:
+    """Commands that send every gate's (rest, divert) box values, then save them; None
+    if a box doesn't hold a whole angle 0..180. Sent first because a box only sends
+    its value on an arrow click or Return."""
+    lines = []
+    for g, (rest, divert) in enumerate(boxes, 1):
+        r, d = parse_angle(rest), parse_angle(divert)
+        if r is None or d is None:
+            return None
+        lines.append(f"servo {g} {r} {d}")
+    return lines + ["servo save"]
+
+
 MAX_LOG_LINES = 2000          # a long rig run prints thousands of lines
 _PROBLEMS = ("stall at", "warning", "conflict at", "board: err", "board: watchdog",
-             "could not", "camera returned no frame", "traceback", "error")
+             "could not", "camera returned no frame", "traceback", "error",
+             "not saved", "servo: need", "servo: expected", "angles must be")
 
 
 def line_tag(text: str) -> str | None:
@@ -172,6 +236,8 @@ class Launcher:
         cfg = load_config(config_path)
         self.classes = list(cfg.classification.classes)
         self.n_gates = len(cfg.gates.positions_mm)
+        self.angle_vars: list[tuple] = []      # (rest, divert) StringVars per gate
+        self.gate_vars = []                    # (distance mm, in s, out s) per gate
         self.settings_path = self.cwd / SETTINGS_FILE
         s = load_settings(self.settings_path, default_camera=cfg.camera.index)
         self.proc = SorterProcess()
@@ -233,6 +299,56 @@ class Launcher:
         for g in range(1, min(self.n_gates, 9) + 1):
             button(3, f"Set gate {g} here", lambda g=g: self.proc.send(f"g{g}"), g)
 
+        dist = ttk.LabelFrame(root, text="Gates (distance: mm from the image centre, "
+                                         "downstream; arm in/out: seconds; works with the "
+                                         "sorter stopped too)")
+        dist.pack(fill="x", **pad)
+        heads = ("", "distance mm", "in s (before the disk)", "out s (after it)", "")
+        for col, text in enumerate(heads):
+            ttk.Label(dist, text=text).grid(row=0, column=col, sticky="w", **pad)
+        for g in range(1, self.n_gates + 1):
+            row = []
+            ttk.Label(dist, text=f"Gate {g}").grid(row=g, column=0, sticky="w", **pad)
+            for col, (value, lo, hi, step) in enumerate((
+                    (cfg.gates.positions_mm[g - 1], -500, 500, 0.5),
+                    (cfg.gates.in_s[g - 1], 0, 2, 0.01),
+                    (cfg.gates.out_s[g - 1], 0, 2, 0.01)), 1):
+                var = tk.StringVar(value=f"{value:g}")
+                row.append(var)
+                box = ttk.Spinbox(dist, from_=lo, to=hi, increment=step, width=7,
+                                  textvariable=var)
+                box.grid(row=g, column=col, sticky="w", **pad)
+                for event in ("<Return>", "<KP_Enter>"):
+                    box.bind(event, lambda e, g=g: self.set_gate_distance(g))
+            ttk.Button(dist, text="Set", width=4,
+                       command=lambda g=g: self.set_gate_distance(g)).grid(
+                row=g, column=4, sticky="w", **pad)
+            self.gate_vars.append(tuple(row))
+
+        srv = ttk.LabelFrame(root, text="Servos (degrees; each button shows that "
+                                        "position for 5 s)")
+        srv.pack(fill="x", **pad)
+        for g in range(1, self.n_gates + 1):
+            rest = tk.StringVar(value=str(cfg.gates.rest_deg[g - 1]))
+            divert = tk.StringVar(value=str(cfg.gates.divert_deg[g - 1]))
+            self.angle_vars.append((rest, divert))
+            ttk.Label(srv, text=f"Gate {g}").grid(row=g, column=0, sticky="w", **pad)
+            for col, (text, var, to_divert) in enumerate(
+                    (("Start", rest, False), ("End", divert, True))):
+                b = ttk.Button(srv, text=text,
+                               command=lambda g=g, d=to_divert: self.show_servo(g, d))
+                b.grid(row=g, column=1 + 2 * col, sticky="we", **pad)
+                box = ttk.Spinbox(srv, from_=0, to=180, increment=1, width=5,
+                                  textvariable=var,
+                                  command=lambda g=g, d=to_divert: self.show_servo(g, d))
+                box.grid(row=g, column=2 + 2 * col, sticky="w", **pad)
+                for event in ("<Return>", "<KP_Enter>"):
+                    box.bind(event, lambda e, g=g, d=to_divert: self.show_servo(g, d))
+                self.cmd_buttons += [b, box]
+        save = ttk.Button(srv, text="Save angles", command=self.save_angles)
+        save.grid(row=self.n_gates, column=5, sticky="we", **pad)
+        self.cmd_buttons.append(save)
+
         self.log = scrolledtext.ScrolledText(root, height=14, state="disabled",
                                              font="TkFixedFont")
         self.log.tag_configure("problem", foreground="#c0392b")
@@ -271,6 +387,7 @@ class Launcher:
             return
         s = self.settings()
         save_settings(self.settings_path, s)
+        self.reload_angles()
         cmd = build_command(self.python, s["camera"], s["port"], s["no_board"],
                             s["calibrate"], self.config_path)
         self.append("$ " + " ".join(cmd[1:]))
@@ -279,6 +396,60 @@ class Launcher:
         except OSError as e:
             self.append(f"could not start the sorter: {e}")
         self.sync()
+
+    def show_servo(self, gate: int, divert: bool):
+        """Send gate `gate`'s angles from its boxes and show one position."""
+        rest_var, divert_var = self.angle_vars[gate - 1]
+        rest, div = parse_angle(rest_var.get()), parse_angle(divert_var.get())
+        if rest is None or div is None:
+            self.append(f"gate {gate}: angles must be whole degrees 0-180")
+            return
+        self.proc.send(servo_line(gate, rest, div, divert))
+
+    def set_gate_distance(self, gate: int):
+        """Put a gate at the typed distance with the typed arm times: through the sorter
+        if it runs (it applies and saves them), else straight into the config file."""
+        mm, in_s, out_s = (parse_mm(v.get()) for v in self.gate_vars[gate - 1])
+        if mm is None or in_s is None or out_s is None:
+            self.append(f"set gate: gate {gate} needs a distance in mm and in/out times "
+                        "in seconds")
+            return
+        if self.proc.running:
+            self.proc.send(gate_line(gate, mm, in_s, out_s))
+        else:
+            self.append(set_gate_in_file(self.config_path, gate, mm, in_s, out_s))
+            self.reload_gates()
+
+    def reload_gates(self):
+        """Show the saved gate distances and times (after a set-gate, or a refused one)."""
+        from .config import load_config
+        try:
+            g = load_config(self.config_path).gates
+        except (OSError, ValueError):
+            return
+        for vars_, values in zip(self.gate_vars, zip(g.positions_mm, g.in_s, g.out_s)):
+            for var, v in zip(vars_, values):
+                var.set(f"{v:g}")
+
+    def save_angles(self):
+        lines = save_lines([(r.get(), d.get()) for r, d in self.angle_vars])
+        if lines is None:
+            self.append("not saved: every angle must be a whole number of degrees 0-180")
+            return
+        for line in lines:
+            self.proc.send(line)
+
+    def reload_angles(self):
+        """Show the saved angles: they are what the sorter sends to the board at start."""
+        from .config import load_config
+        try:
+            gates = load_config(self.config_path).gates
+        except (OSError, ValueError) as e:
+            self.append(f"could not read the servo angles: {e}")
+            return
+        for (rest, divert), r, d in zip(self.angle_vars, gates.rest_deg, gates.divert_deg):
+            rest.set(str(r))
+            divert.set(str(d))
 
     def stop(self):
         if self.proc.running:
@@ -336,7 +507,10 @@ class Launcher:
     def tick(self):
         try:
             while True:
-                self.append(self.proc.lines.get_nowait())
+                line = self.proc.lines.get_nowait()
+                self.append(line)
+                if gate_set_message(line) or line.startswith("set gate: "):
+                    self.reload_gates()
         except queue.Empty:
             pass
         self.sync()

@@ -1,4 +1,6 @@
 // Physical layout of the sorter. Measure and edit these, then re-flash.
+// REST_ANGLE / DIVERT_ANGLE are only boot defaults: the host sends the angles from
+// config.toml ([gates] rest_deg / divert_deg) when it connects.
 #pragma once
 #include <stdint.h>
 

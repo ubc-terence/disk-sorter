@@ -5,6 +5,14 @@
 // Parses "G<n>" (optional trailing '\r'), 0 <= n < 2^numGates. Bit g-1 = gate g open.
 bool parseGateMask(const char* line, uint8_t numGates, uint8_t& mask);
 
+// Parses "A<g> <rest> <divert>" (single spaces, optional trailing '\r'): set gate g's
+// angles, each 0..180 degrees. gate is returned 0-based.
+bool parseAngles(const char* line, uint8_t numGates, uint8_t& gate, int& rest, int& divert);
+
+// Parses "M<g>R" (show rest) or "M<g>D" (show divert), optional trailing '\r'.
+// gate is returned 0-based.
+bool parsePose(const char* line, uint8_t numGates, uint8_t& gate, bool& divert);
+
 // Host-silence watchdog. Expired until first fed; wrap-safe for uint32_t millis.
 class Watchdog {
 public:

@@ -49,7 +49,11 @@ min_rim = 0.5
 # Part of the image to look at: [x0, y0, x1, y1] in pixels ([] = all of it). Set it to the
 # belt, so rails and wiring beside it can't slow the search or give false disks. On the
 # rig: 225 ms a frame without it, about 3 ms with it. Set it again if the camera moves.
-region = [315, 0, 985, 720]
+# On the rig it now stops below the gate servos and arms (they took ~200 ms a frame):
+# disks are lost there and the gates are timed from their last-seen speed, so the belt
+# must not slow down between there and the gates. Keep the classify line inside it, at
+# least a disk diameter from its edge.
+region = [315, 340, 985, 720]
 
 [classification]
 classes = ["yellow", "purple", "blue"]   # routed to gates by [gates] routes; others to the end bin
@@ -62,7 +66,8 @@ samples_file = "samples.json"
 direction = "auto"     # travel direction in the image: auto (learned), down, up, left, right, or degrees
 classify_mm = -30.0    # where a disk is classified: mm from the image centre, positive downstream
 max_jump = 1.5         # max match distance from a track's prediction, in disk diameters
-max_missed_s = 1.0     # seconds a track may go undetected before it is dropped
+max_missed_s = 1.0     # seconds a track may go undetected before it is dropped (a classified
+                       # disk on its way to the gates is kept until it has passed them)
 speed_window_s = 1.0   # seconds of history used to estimate belt speed
 disk_diameter_mm = 24.65   # real disk size; gives the px/mm scale at any camera height
 learn_window = 15      # auto: number of recent disks (one contribution each) used to learn radius/direction
@@ -71,14 +76,22 @@ learn_min = 3          # auto: disks that must contribute before the belt locks 
 [gates]
 # Gate pivots: mm from the image centre, positive downstream; gate 1 first, ascending.
 # The number of gates must equal the firmware's NUM_GATES (2).
-positions_mm = [40.0, 90.0]
+positions_mm = [110.0, 180.0]
+# Servo angles per gate, whole degrees 0-180: rest = closed (disks pass), divert = across
+# the belt. Sent to the board on connect, so tuning them needs no re-flash: use the
+# launcher's Servos panel, then Save angles.
+rest_deg = [40, 0]
+divert_deg = [0, 40]
 routes = { yellow = 1, purple = 2 }    # colour -> gate number; unlisted colours pass through
-lead_s = 0.15          # seconds before arrival that a gate is told to open
-latency_s = 0.08       # estimated gate actuation delay, seconds
-margin_mm = 5.0        # extra opening reach ahead of the disk, mm (the only reach for a stopped disk)
-hold_mm = 5.0          # distance the gate stays open after the disk passes
+# Arm timing per gate, seconds (launcher: Gates panel). in_s: the arm is told to swing in
+# this long before the disk's front edge reaches the pivot; it must cover the servo's
+# swing (~0.1 s) and the host's frame delay. If disks hit the arm, raise it. out_s: the
+# arm swings back out this long after the disk's back edge has passed the pivot.
+in_s = [0.23, 0.23]
+out_s = [0.0, 0.0]
+margin_mm = 5.0        # extra gap before and after the disk, mm (the only one for a stopped disk)
 heartbeat_s = 0.2      # interval between keep-alive messages to the microcontroller
 
 [serial]
-port = ""              # e.g. "/dev/cu.usbmodem1101"; empty runs without a microcontroller
+port = "/dev/cu.usbmodem114101"   # e.g. "/dev/cu.usbmodem1101"; empty runs without a microcontroller
 baud = 115200

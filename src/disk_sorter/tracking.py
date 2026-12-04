@@ -33,6 +33,10 @@ class Track:
     contributed: bool = False
     done: bool = False
     seen_locked: bool = False                       # set by the sorter; survives re-linking
+    keep_until: float | None = None                 # set by the sorter: kept unseen until
+                                                    # then (a disk on its way to the gates)
+    left_search: bool = False                       # set by the sorter: lost leaving the
+                                                    # searched area, so never matched again
 
     @property
     def pos(self):
@@ -105,7 +109,8 @@ class CentroidTracker:
         """Feed one frame of [(x, y, r, lab)]; return the tracks seen this frame.
         belt_velocity (px/s), if known, predicts tracks too young for a speed of their
         own: a fast disk crosses the view in about 0.5 s, and its own fit needs 0.3 s."""
-        self.tracks = [tr for tr in self.tracks if t - tr.last_seen <= self.cfg.max_missed_s]
+        self.tracks = [tr for tr in self.tracks if t - tr.last_seen <= self.cfg.max_missed_s
+                       or (tr.keep_until is not None and t <= tr.keep_until)]
         # A disk is also looked for where it was last seen (a belt that stopped while
         # it was lost), but on a moving belt not behind there: on the rig the next fast
         # disk entering behind a lost one took over its track.
@@ -114,6 +119,8 @@ class CentroidTracker:
         ux, uy = (bv[0] / speed, bv[1] / speed) if speed > MOVING_PX_S else (0.0, 0.0)
         pairs = []
         for ti, tr in enumerate(self.tracks):
+            if tr.left_search:
+                continue             # the next disk reaching that edge is not this one
             px, py = tr.predict(t, belt_velocity)
             lx, ly = tr.pos
             for di, (x, y, _, _) in enumerate(detections):

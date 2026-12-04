@@ -19,7 +19,7 @@ How it works:
 2. **Learn scale and direction.** From moving disks the host learns the disk radius in pixels, which gives the px/mm scale (the known 24.65 mm diameter), and the belt's travel direction in the image. Once locked, only disks within 25% of the learned radius (`radius_tol`) are sorted; moving disks keep feeding the learning (see **Learning** below), so after a remount to a new height the scale re-learns by itself within about 8 disks. Press **r** to force it.
 3. **Track.** A centroid tracker follows each disk between frames and averages the **Lab** colour of its **centre** (the inner 50% of its radius), which avoids the rim, shadows and edge glare. Speed is measured over a time window. A disk too new to have a speed of its own, or lost for a few frames (motion blur), is predicted at the belt's current speed for up to 0.4 s. On a moving belt a disk is never matched behind where a lost one was last seen.
 4. **Classify.** When a disk crosses the **classify line** (`classify_mm`, default 30 mm before the image centre), its averaged colour is matched against the taught samples by **nearest neighbour**. If the nearest sample is further than `unknown_threshold`, the disk is labelled `unknown`. Each disk is classified once. A fast disk smeared into a capsule can get a circle at each end; a track that stays within 1.85 radii of an already-classified one is the same disk and is skipped, so it isn't sorted twice.
-5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open.
+5. **Open the gate when the disk arrives.** Every frame the host checks each disk's position and speed against each gate's position (`[gates] positions_mm`) and works out which gates should be open. A classified disk that is no longer seen keeps moving at its last measured speed until it has passed the last gate. On the rig the search area stops short of the gates, because the servos and arms in view slowed the circle search to about 5 fps. So the gates are timed from where each disk was last seen and how fast it was going: **the belt must keep a steady speed** from there to the gates. A disk lost while leaving the search area is never matched to a later disk that reaches the same edge.
 6. **Send.** The host sends `G<mask>` to the ESP32 whenever the mask changes, and again every 0.2 s as a heartbeat. The board only moves the servos.
 
 **Learning.** After each launch or remount, the first ~3 disks are used for learning and go to the end bin, whatever their colour. The overlay shows `LEARNING n/3` until the belt locks. Press **r** to restart learning (for example after moving the camera). If the camera is moved mid-run (a new height, angle or both), the overlay shows `RELEARNING (not sorting)` as soon as most of the last 3 disks disagree with what was learned (radius off by more than 15%, or direction off by more than 15°). Once colours are taught, only disks of a taught colour count, so hands and other objects in view don't cause a relearn; a disk must be seen at least 5 times to count, and disks going backwards on a settled belt (a jam, or the belt reversed) are ignored. A camera turned by more than 90° is therefore not noticed: press **r** after such a remount. Until the learning follows the new disks, nothing is routed and disks go to the end bin. A belt stopped right after a remount relearns nothing, so press **r** once it runs again.
@@ -33,7 +33,7 @@ cd ~/disk-sorter
 python3.14 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
-.venv/bin/pytest            # 202 tests on synthetic images, simulated belts and the launcher helpers
+.venv/bin/pytest            # 262 tests on synthetic images, simulated belts and the launcher helpers
 ```
 
 **Windows** (in PowerShell, from the project folder; written from the code, not yet tried on a Windows PC). Install Python 3.11 or newer from python.org, then:
@@ -75,7 +75,7 @@ Put the EMEET's number in `config.toml` → `[camera] index`, or pass `--camera 
 
 The firmware has no timing to tune. `firmware/include/config.h` holds only:
 
-- servo pins, rest and divert angles, and pulse widths
+- servo pins, pulse widths, and the rest and divert angles the board uses at power-up. The host replaces those angles with `config.toml` → `[gates] rest_deg` / `divert_deg` as soon as it connects, and again after any board reset
 - the watchdog timeout (`WATCHDOG_MS`, 500 ms)
 
 Gate positions and timing live on the host, in `config.toml` → `[gates]`.
@@ -84,14 +84,14 @@ The default routing is yellow → gate 1, purple → gate 2, and blue → end bi
 
 ```sh
 cd firmware
-pio test -e native                      # 8 unit tests of the parser, line reader and watchdog, on the Mac
+pio test -e native                      # 11 unit tests of the parsers, line reader and watchdog, on the Mac
 pio run -t upload                       # build and flash (add --upload-port /dev/cu.usbmodemXXXX)
 pio device monitor                      # then type: ?   PING   T1   T2   G1   G3   G0
 ```
 
 If the upload can't find the board, hold **BOOT**, tap **RESET**, release BOOT, and upload again.
 
-`T1` and `T2` swing a gate for one second. Use them to set `REST_ANGLE`/`DIVERT_ANGLE` before connecting the gate arms.
+`T1` and `T2` swing a gate for one second. To tune the angles, use the launcher's **Servos** panel (see **Launcher**); no re-flash is needed.
 
 ### Serial protocol (115200 baud)
 
@@ -101,7 +101,9 @@ If the upload can't find the board, hold **BOOT**, tap **RESET**, release BOOT, 
 | `G0`          | all gates closed                                                          |
 | `PING`        | board replies `PONG`                                                      |
 | `T1`, `T2`    | swing that gate for 1 s (wiring check; ignores the mask and watchdog)     |
-| `?`           | board prints its pins, angles and watchdog                                |
+| `A1 10 70`    | set gate 1's rest (10°) and divert (70°) angles; the servo moves at once  |
+| `M1R`, `M1D`  | hold gate 1 at rest / divert for 5 s, then follow the mask again          |
+| `?`           | board prints its pins, current angles and watchdog                        |
 
 The host sends `G<mask>` whenever the mask changes and every `heartbeat_s` (0.2 s). The board replies `ACK G<mask>` only when the mask changes, `ERR …` for a bad command (a line over 63 characters is dropped whole with `ERR line too long`), and prints `disk sorter gate controller ready` at boot. The host prints these as `board: …`.
 
@@ -142,6 +144,10 @@ remembered in `.launcher.json`. Lines worth noticing are shown in red: `stall at
 warnings, `conflict at gate N`, board errors and the watchdog, and refused set-gates. The log
 keeps the newest 2,000 lines.
 
+**Servos** sets each gate's angles in degrees. **Start** is the rest position (closed, disks pass) and **End** is the divert position (across the belt). Each button sends that gate's two angles to the board and holds it at that position for 5 s. Changing a box (its arrows, or typing a number and pressing Return) does the same, so you can nudge an angle and watch the arm. **Save angles** writes `rest_deg` and `divert_deg` to `config.toml`. Unsaved changes are lost when the sorter stops. Like the other controls, this panel only works while the sorter is running, because the sorter is what talks to the board.
+
+**Gates** sets each gate's distance (mm from the image centre, positive downstream) and its arm's **in** and **out** times (see **Tune the timing** below). **Set**, or Return in a box, applies all three and saves them to `config.toml`, with the same checks as set-gate: gates in order and past the classify line, times 0–2 s. While the sorter runs it takes effect at once. With the sorter stopped, the launcher writes the file itself. The boxes refresh after every set-gate.
+
 **Set gate N here** (or `g` then the gate number in the video window): once the belt is
 locked, hold one disk at that gate's pivot and click. The gate moves to the disk at once
 and only the `positions_mm` line in `config.toml` is rewritten. It refuses, with the
@@ -153,16 +159,16 @@ gates would be out of order or upstream of the classify line.
 Redo step 4 whenever you move a gate. Steps 1 to 3 only need a re-check after you change the camera or the lighting, because scale and direction are learned again by themselves.
 
 1. **Fix the lighting first.** OpenCV on macOS can't lock exposure, white balance or focus on most webcams. The sorter tries anyway and prints a `warning: camera: could not set …` line for each control the driver refuses. Expect to see these, so stable lighting does the job instead: use diffuse LED light, shade the area from windows, and avoid overhead point lights that reflect off the disks. If your camera exposes UVC controls, a macOS UVC control app (for example the open-source *CameraController*) may be able to lock them. Set them before starting the sorter.
-2. **Point the camera** roughly straight down so the disks look round, not oval. Make sure the classify line and **both gates are inside the frame**. The belt direction can be anything: it is learned.
-   - **Set the belt area.** Put the belt's pixel box in `[detection] region` as `[x0, y0, x1, y1]` (the rig: `[315, 0, 985, 720]`). Without it, rails and wiring beside the belt slowed the rig to 4 fps and taught it false directions. Set it again whenever the camera moves.
+2. **Point the camera** roughly straight down so the disks look round, not oval. Make sure the classify line is **well inside the frame**. The gates may be beyond the view: once a disk is classified it is carried on at its speed until it has passed them (on the rig gate 2 is at 180 mm, past the top of the frame). The belt direction can be anything: it is learned.
+   - **Set the belt area.** Put the belt's pixel box in `[detection] region` as `[x0, y0, x1, y1]` (the rig: `[315, 340, 985, 720]`, the belt below the gate servos and arms). Without it, rails and wiring beside the belt, and the servos above it, slowed the rig to 4–5 fps and taught it false directions. Set it again whenever the camera moves.
 3. **Run `--calibrate`** and run some disks past. The overlay shows `LEARNING n/3`, then `locked r=… px/mm dir …°`. Check that the px/mm and direction look right.
    - If the learning picks the wrong radius or direction, pin them. For the radius, set `[detection] radius = "manual"` with `min_r` and `max_r`; the overlay's `suggest min_r=… max_r=…` line gives values. Set `min_dist` to about the disk diameter in pixels (2 × radius). For the direction, set `[tracking] direction` to `"down"`, `"up"`, `"left"`, `"right"` or an angle in degrees.
-4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A small shift from remounting the camera is tolerated. If a gate (plus room for the disk to pass) or the classify line falls outside the frame, the console and the overlay show a line like `warning: gate 2 at 90 mm is outside the view (max 74 mm)`.
+4. **Measure the gate positions.** Once locked, the overlay shows `s=NN mm` on each disk: its position along the belt, in mm from the image centre (positive is downstream). Hold a disk at each gate's pivot and read `s`, then put the two values in `[gates] positions_mm` (gate 1 first). A ruler measurement works too. A gate beyond the view can't be read this way: measure it with a ruler from a point you can read, or adjust it in the launcher's **Gates** panel until disks land in the right bin. A small shift from remounting the camera is tolerated. If the classify line falls outside the frame, or outside `[detection] region`, the console and the overlay show a warning.
 5. **Check the speed.** Run the belt: each tracked disk shows `#id v=NN mm/s` above its label: its speed along the belt over the last second. Time a disk with a ruler and stopwatch to confirm the reading.
-6. **Tune the timing on the real rig.**
-   - If disks hit the gate's arm, it opened too late: increase `lead_s` or `latency_s`.
-   - If disks slip past before the gate opens, decrease them.
-   - `margin_mm` and `hold_mm` set how much extra room the gate leaves before and after the disk.
+6. **Tune the timing on the real rig**, per gate, in the launcher's **Gates** panel (`[gates] in_s` / `out_s`).
+   - **In** is how many seconds before the disk's front edge reaches the pivot the arm is told to swing in. It has to cover the servo's swing (about 0.1 s) and the host's frame delay. If disks hit the arm or slip past before it's across, raise it. If the arm swings in too early and blocks the disk ahead, lower it.
+   - **Out** is how many seconds the arm stays in after the disk's back edge has passed the pivot. Raise it if the arm swings back while the disk is still on it.
+   - `margin_mm` adds a fixed gap before and after every disk. It's the only gap for a stopped disk.
 
 ## Teaching colours
 
@@ -209,8 +215,8 @@ Set `unknown_threshold` above every spread and well below every gap. Yellow is f
 - A disk outside the learned size (radius ± `radius_tol`) shows `ignored r=NN` and is not sorted. If every disk shows it, the camera height changed: learning catches up within about 8 disks, or press **r**.
 
 **Disks reach the wrong bin, or a gate hits the disk**
-- Check `[gates] positions_mm`. Hold a disk at each gate pivot and read `s=NN mm` again. Gates must be inside the camera frame: watch for a `warning: gate … is outside the view` line.
-- If the gate swings too late or too early, tune `lead_s`, `latency_s`, `margin_mm` and `hold_mm`.
+- Check `[gates] positions_mm`. Hold a disk at each gate pivot and read `s=NN mm` again, or adjust it in the launcher's **Gates** panel. Gates beyond the view are timed from each disk's last measured speed, so the belt must run at a steady speed.
+- If the gate swings too late or too early, tune its **in** and **out** times in the launcher's **Gates** panel (`[gates] in_s`, `out_s`), and `margin_mm`.
 - The `gates:` status line shows which gates the host wants open. Compare it with what the servos do.
 
 **`conflict at gate N` in the console**

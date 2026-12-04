@@ -18,14 +18,14 @@ def gate_mask(disks: list[DiskState], gcfg: GatesConfig) -> tuple[int, list[int]
     """Return (mask, conflicting gates); bit g-1 set means gate g is open."""
     mask = 0
     conflicts: list[int] = []
-    horizon = gcfg.lead_s + gcfg.latency_s
     for idx, pos in enumerate(gcfg.positions_mm):
         g = idx + 1
         due = []
         for dk in disks:
-            if dk.s_mm - dk.r_mm > pos + gcfg.hold_mm:
-                continue  # already passed
-            reach = max(dk.v_mm_s, 0.0) * horizon + gcfg.margin_mm
+            v = max(dk.v_mm_s, 0.0)
+            if dk.s_mm - dk.r_mm > pos + v * gcfg.out_s[idx] + gcfg.margin_mm:
+                continue  # passed, and out_s has gone by
+            reach = v * gcfg.in_s[idx] + gcfg.margin_mm
             if pos - (dk.s_mm + dk.r_mm) <= reach:
                 due.append(dk)
         if not due:

@@ -14,7 +14,7 @@ classify_mm = -30.0    # classify line
 [gates]
 # Gate pivots: mm from the image centre
 positions_mm = [40.0, 90.0]    # gate 1 first
-lead_s = 0.15          # seconds
+margin_mm = 4.0        # mm
 
 [serial]
 port = ""
@@ -96,10 +96,10 @@ def test_refuses_upstream_of_classify_line(cfg_file):
 
 def test_write_gate_positions_missing_line(tmp_path):
     p = tmp_path / "c.toml"
-    p.write_text("[gates]\nlead_s = 0.2\n\n[serial]\nport = \"\"\n")
+    p.write_text("[gates]\nmargin_mm = 4.0\n\n[serial]\nport = \"\"\n")
     write_gate_positions(p, [20.0, 50.5])
     cfg = load_config(p)
-    assert cfg.gates.positions_mm == [20.0, 50.5] and cfg.gates.lead_s == 0.2
+    assert cfg.gates.positions_mm == [20.0, 50.5] and cfg.gates.margin_mm == 4.0
 
 
 def test_write_gate_positions_missing_section(tmp_path):

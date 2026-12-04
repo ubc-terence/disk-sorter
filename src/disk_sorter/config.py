@@ -1,6 +1,7 @@
 """Load config.toml into typed sections, falling back to defaults."""
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+import math
 import os
 import re
 import tomllib
@@ -63,11 +64,18 @@ class TrackingConfig:
 class GatesConfig:
     positions_mm: list[float] = field(default_factory=lambda: [40.0, 90.0])
     routes: dict[str, int] = field(default_factory=lambda: {"yellow": 1, "purple": 2})
-    lead_s: float = 0.15
-    latency_s: float = 0.08
+    # Per gate, seconds: the arm is told to swing in in_s before the disk's front edge
+    # reaches the pivot (allow for the servo's travel and the host's frame delay), and
+    # back out out_s after its back edge has passed. margin_mm is a fixed extra gap on
+    # both sides (the only one for a stopped disk).
+    in_s: list[float] = field(default_factory=lambda: [0.23, 0.23])
+    out_s: list[float] = field(default_factory=lambda: [0.0, 0.0])
     margin_mm: float = 5.0
-    hold_mm: float = 5.0
     heartbeat_s: float = 0.2
+    # Servo angles per gate, degrees 0..180, sent to the board on connect. The board's
+    # config.h values (0 and 60) are only its defaults until the host connects.
+    rest_deg: list[int] = field(default_factory=lambda: [0, 0])
+    divert_deg: list[int] = field(default_factory=lambda: [60, 60])
 
 
 @dataclass
@@ -107,18 +115,74 @@ def gate_positions_error(pos: list[float], classify_mm: float) -> str | None:
 
 
 _SECTION = re.compile(r"^\s*\[([^\]]+)\]")
-_POSITIONS = re.compile(r"^(\s*positions_mm\s*=\s*)\[[^\]]*\](.*)$")
+
+
+def angles_error(cfg_gates) -> str | None:
+    """Why [gates] rest_deg / divert_deg are invalid, or None if they are fine."""
+    n = len(cfg_gates.positions_mm)
+    for key in ("rest_deg", "divert_deg"):
+        v = getattr(cfg_gates, key)
+        if (not isinstance(v, list) or len(v) != n
+                or any(type(a) is not int or not 0 <= a <= 180 for a in v)):
+            return (f"[gates] {key} must list one whole angle 0-180 per gate "
+                    f"({n} gate(s)), got {v!r}")
+    return None
+
+
+def timing_error(cfg_gates) -> str | None:
+    """Why [gates] in_s / out_s are invalid, or None if they are fine."""
+    n = len(cfg_gates.positions_mm)
+    for key in ("in_s", "out_s"):
+        v = getattr(cfg_gates, key)
+        if (not isinstance(v, list) or len(v) != n
+                or any(type(a) not in (int, float) or not 0 <= a <= MAX_GATE_S for a in v)):
+            return (f"[gates] {key} must list one time 0-{MAX_GATE_S:g} s per gate "
+                    f"({n} gate(s)), got {v!r}")
+    return None
+
+
+MAX_GATE_S = 2.0
 
 
 def write_gate_positions(path: str | Path, pos: list[float]) -> None:
-    """Rewrite only the [gates] positions_mm line of a TOML file, keeping its
-    indentation, trailing comment and every other line. Adds the line (or the [gates]
+    """Rewrite only the [gates] positions_mm line (see write_gates_lists)."""
+    write_gates_lists(path, {"positions_mm": ([float(v) for v in pos],
+                                              lambda v: f"{v:.1f}")})
+
+
+def write_servo_angles(path: str | Path, rest: list[int], divert: list[int]) -> None:
+    """Rewrite only the [gates] rest_deg and divert_deg lines (see write_gates_lists)."""
+    write_gates_lists(path, {"rest_deg": ([int(v) for v in rest], str),
+                             "divert_deg": ([int(v) for v in divert], str)})
+
+
+def write_gates_lists(path: str | Path, values: dict[str, tuple[list, object]]) -> None:
+    """values: {key: (list, format for one item)}.
+    Rewrite only the given [gates] list lines of a TOML file, keeping their
+    indentation, trailing comments and every other line. Adds a line (or the [gates]
     section, or the file) if missing. Raises ValueError, leaving the file untouched, if
-    the result would not load with exactly these positions (a layout this simple
-    rewrite doesn't handle, such as a multi-line array or an inline table)."""
+    the result would not load with exactly these values (a layout this simple rewrite
+    doesn't handle, such as a multi-line array or an inline table)."""
     path = Path(path)
-    value = "[" + ", ".join(f"{float(v):.1f}" for v in pos) + "]"
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
+    for key, (vals, fmt) in values.items():
+        lines = _set_gates_line(lines, key, "[" + ", ".join(fmt(v) for v in vals) + "]")
+    text = "".join(lines)
+    try:
+        gates = tomllib.loads(text).get("gates", {})
+        ok = all(gates.get(k) == v for k, (v, _) in values.items())
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if not ok:
+        raise ValueError(f"could not rewrite [gates] {', '.join(values)} in {path}")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _set_gates_line(lines: list[str], key: str, value: str) -> list[str]:
+    lines = list(lines)
+    pattern = re.compile(rf"^(\s*{key}\s*=\s*)\[[^\]]*\](.*)$")
     section, header = None, None
     for i, line in enumerate(lines):
         m = _SECTION.match(line)
@@ -128,29 +192,62 @@ def write_gate_positions(path: str | Path, pos: list[float]) -> None:
                 header = i
             continue
         if section == "gates":
-            m = _POSITIONS.match(line.rstrip("\r\n"))
+            m = pattern.match(line.rstrip("\r\n"))
             if m:
                 end = line[len(line.rstrip("\r\n")):]
                 lines[i] = f"{m.group(1)}{value}{m.group(2)}{end}"
                 break
     else:
-        new = f"positions_mm = {value}\n"
+        new = f"{key} = {value}\n"
         if header is not None:
             lines.insert(header + 1, new)
         else:
             if lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             lines += ["\n" if lines else "", "[gates]\n", new]
-    text = "".join(lines)
+    return lines
+
+
+def save_gate_position(cfg: Config, gate: int, mm: float, path: str | Path,
+                       in_s: float | None = None, out_s: float | None = None) -> str:
+    """Put gate `gate` (1-based) at mm, and if given set its in and out times; check the
+    result and save it to path and cfg. Returns the message to print: "gate N set to
+    ... (saved to ...)", or one starting "set gate: " when refused (nothing changes)."""
+    g = cfg.gates
+    n = len(g.positions_mm)
+    if not 1 <= gate <= n:
+        return f"set gate: no gate {gate} (gates 1-{n})"
+    if not math.isfinite(mm):
+        return f"set gate: {mm} is not a distance"
+    pos = list(g.positions_mm)
+    pos[gate - 1] = mm
+    err = gate_positions_error(pos, cfg.tracking.classify_mm)
+    if err:
+        return f"set gate: {err}"
+    values = {"positions_mm": ([float(v) for v in pos], lambda v: f"{v:.1f}")}
+    timing = ""
+    if in_s is not None or out_s is not None:
+        ins, outs = list(g.in_s), list(g.out_s)
+        if in_s is not None:
+            ins[gate - 1] = round(float(in_s), 3)
+        if out_s is not None:
+            outs[gate - 1] = round(float(out_s), 3)
+        for key, v in (("in", ins[gate - 1]), ("out", outs[gate - 1])):
+            if not (math.isfinite(v) and 0 <= v <= MAX_GATE_S):
+                return f"set gate: {key} time must be 0-{MAX_GATE_S:g} s, got {v:g}"
+        values["in_s"] = ([float(v) for v in ins], repr)
+        values["out_s"] = ([float(v) for v in outs], repr)
+        timing = f", in {ins[gate - 1]:g} s, out {outs[gate - 1]:g} s"
     try:
-        ok = tomllib.loads(text).get("gates", {}).get("positions_mm") == [float(v) for v in pos]
-    except tomllib.TOMLDecodeError:
-        ok = False
-    if not ok:
-        raise ValueError(f"could not rewrite [gates] positions_mm in {path}")
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+        write_gates_lists(path, values)
+    except OSError as e:
+        return f"set gate: could not save {path}: {e}"
+    except ValueError as e:
+        return f"set gate: {e} (edit it by hand: positions_mm = {pos})"
+    g.positions_mm[:] = pos
+    if timing:
+        g.in_s[:], g.out_s[:] = ins, outs
+    return f"gate {gate} set to {mm:g} mm{timing} (saved to {path})"
 
 
 def load_config(path: str | Path | None = "config.toml") -> Config:
@@ -180,6 +277,9 @@ def load_config(path: str | Path | None = "config.toml") -> Config:
         raise ValueError("[detection] radius must be auto or manual")
     pos = cfg.gates.positions_mm
     err = gate_positions_error(pos, cfg.tracking.classify_mm)
+    if err:
+        raise ValueError(err)
+    err = angles_error(cfg.gates) or timing_error(cfg.gates)
     if err:
         raise ValueError(err)
     if cfg.tracking.learn_min > cfg.tracking.learn_window:

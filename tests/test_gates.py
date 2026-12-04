@@ -41,3 +41,22 @@ def test_negative_velocity_treated_as_stopped():
 def test_conflict_leading_disk_wins():
     assert gate_mask([d(25, 50, 1), d(27, 50, None)], G) == (0, [1])
     assert gate_mask([d(27, 50, 1), d(25, 50, None)], G) == (1, [1])
+
+
+def test_in_and_out_times_are_per_gate():
+    # Gate 1 at 40 mm: the disk's front edge (s + 12.3) is 100 mm/s * in_s + 5 mm away
+    # when it opens; it closes once the back edge (s - 12.3) is 100 mm/s * out_s + 5 past.
+    g = GatesConfig(positions_mm=[40.0, 90.0], in_s=[0.5, 0.23], out_s=[0.2, 0.0])
+    v = 100.0
+    assert gate_mask([d(-27.4, v)], g)[0] == 0     # 52.7 mm before: just outside
+    assert gate_mask([d(-27.2, v)], g)[0] == 1     # in 0.5 s
+    assert gate_mask([d(77.2, v)], g)[0] == 1      # back edge 24.9 mm past
+    assert gate_mask([d(77.4, v)], g)[0] == 0      # out 0.2 s + 5 mm = 25 mm
+    # Gate 2 keeps the default-like timing.
+    assert gate_mask([d(49.8, v, 2)], g)[0] == 2   # front edge 27.9 mm away: 23 + 5 reach
+    assert gate_mask([d(49.6, v, 2)], g)[0] == 0   # 28.1 mm away
+
+
+def test_default_timing_is_the_old_lead_and_hold():
+    g = GatesConfig()
+    assert g.in_s == [0.23, 0.23] and g.out_s == [0.0, 0.0] and g.margin_mm == 5.0

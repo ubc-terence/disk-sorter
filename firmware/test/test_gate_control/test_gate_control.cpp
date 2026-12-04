@@ -89,6 +89,49 @@ void test_line_reader_one_over_is_too_long() {
     TEST_ASSERT_EQUAL(LineReader::TOO_LONG, feedAll(r, line));
 }
 
+void test_parse_angles_valid() {
+    uint8_t g = 99;
+    int rest = -1, divert = -1;
+    TEST_ASSERT_TRUE(parseAngles("A1 10 70", 2, g, rest, divert));
+    TEST_ASSERT_EQUAL_UINT8(0, g);
+    TEST_ASSERT_EQUAL_INT(10, rest);
+    TEST_ASSERT_EQUAL_INT(70, divert);
+    TEST_ASSERT_TRUE(parseAngles("A2 0 180\r", 2, g, rest, divert));
+    TEST_ASSERT_EQUAL_UINT8(1, g);
+    TEST_ASSERT_EQUAL_INT(0, rest);
+    TEST_ASSERT_EQUAL_INT(180, divert);
+}
+
+void test_parse_angles_invalid() {
+    uint8_t g = 0;
+    int rest = 0, divert = 0;
+    TEST_ASSERT_FALSE(parseAngles("A3 10 70", 2, g, rest, divert));    // no gate 3
+    TEST_ASSERT_FALSE(parseAngles("A0 10 70", 2, g, rest, divert));
+    TEST_ASSERT_FALSE(parseAngles("A1 10 181", 2, g, rest, divert));   // out of range
+    TEST_ASSERT_FALSE(parseAngles("A1 -5 70", 2, g, rest, divert));
+    TEST_ASSERT_FALSE(parseAngles("A1 10", 2, g, rest, divert));       // missing field
+    TEST_ASSERT_FALSE(parseAngles("A1 10 70 5", 2, g, rest, divert));  // extra field
+    TEST_ASSERT_FALSE(parseAngles("A1 1x 70", 2, g, rest, divert));
+    TEST_ASSERT_FALSE(parseAngles("A1  10 70", 2, g, rest, divert));
+    TEST_ASSERT_FALSE(parseAngles("G1", 2, g, rest, divert));
+    TEST_ASSERT_FALSE(parseAngles("", 2, g, rest, divert));
+}
+
+void test_parse_pose() {
+    uint8_t g = 99;
+    bool divert = false;
+    TEST_ASSERT_TRUE(parsePose("M1D", 2, g, divert));
+    TEST_ASSERT_EQUAL_UINT8(0, g);
+    TEST_ASSERT_TRUE(divert);
+    TEST_ASSERT_TRUE(parsePose("M2R\r", 2, g, divert));
+    TEST_ASSERT_EQUAL_UINT8(1, g);
+    TEST_ASSERT_FALSE(divert);
+    TEST_ASSERT_FALSE(parsePose("M3D", 2, g, divert));
+    TEST_ASSERT_FALSE(parsePose("M1X", 2, g, divert));
+    TEST_ASSERT_FALSE(parsePose("M1", 2, g, divert));
+    TEST_ASSERT_FALSE(parsePose("M1DD", 2, g, divert));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_parse_valid);
@@ -99,5 +142,8 @@ int main() {
     RUN_TEST(test_line_reader_longest_line_fits);
     RUN_TEST(test_line_reader_discards_over_long_line);
     RUN_TEST(test_line_reader_one_over_is_too_long);
+    RUN_TEST(test_parse_angles_valid);
+    RUN_TEST(test_parse_angles_invalid);
+    RUN_TEST(test_parse_pose);
     return UNITY_END();
 }
