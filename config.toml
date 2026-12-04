@@ -76,18 +76,18 @@ learn_min = 3          # auto: disks that must contribute before the belt locks 
 [gates]
 # Gate pivots: mm from the image centre, positive downstream; gate 1 first, ascending.
 # The number of gates must equal the firmware's NUM_GATES (2).
-positions_mm = [110.0, 180.0]
+positions_mm = [115.0, 220.0]
 # Servo angles per gate, whole degrees 0-180: rest = closed (disks pass), divert = across
 # the belt. Sent to the board on connect, so tuning them needs no re-flash: use the
 # launcher's Servos panel, then Save angles.
-rest_deg = [40, 0]
-divert_deg = [0, 40]
+rest_deg = [50, 0]
+divert_deg = [0, 50]
 routes = { yellow = 1, blue = 2 }    # colour -> gate number; unlisted colours pass through
 # Arm timing per gate, seconds (launcher: Gates panel). in_s: the arm is told to swing in
 # this long before the disk's front edge reaches the pivot; it must cover the servo's
 # swing (~0.1 s) and the host's frame delay. If disks hit the arm, raise it. out_s: the
 # arm swings back out this long after the disk's back edge has passed the pivot.
-in_s = [0.23, 0.23]
+in_s = [0.3, 0.3]
 out_s = [0.0, 0.0]
 margin_mm = 5.0        # extra gap before and after the disk, mm (the only one for a stopped disk)
 heartbeat_s = 0.2      # interval between keep-alive messages to the microcontroller
