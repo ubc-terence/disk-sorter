@@ -76,7 +76,7 @@ learn_min = 3          # auto: disks that must contribute before the belt locks 
 [gates]
 # Gate pivots: mm from the image centre, positive downstream; gate 1 first, ascending.
 # The number of gates must equal the firmware's NUM_GATES (2).
-positions_mm = [-14.0, 94.0]
+positions_mm = [110.0, 180.0]
 # Servo angles per gate, whole degrees 0-180: rest = closed (disks pass), divert = across
 # the belt. Sent to the board on connect, so tuning them needs no re-flash: use the
 # launcher's Servos panel, then Save angles.

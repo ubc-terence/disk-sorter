@@ -33,8 +33,8 @@ TWIN_RADII = 1.85
 
 def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
                   gcfg: GatesConfig, region=None) -> list[str]:
-    """Warnings for gates (with their hold) or a classify line the camera can't see, and
-    for a classify line outside the searched region ([x0, y0, x1, y1]).
+    """Warnings for a classify line the camera can't see, or outside the searched region
+    ([x0, y0, x1, y1]).
 
     The belt axis runs through the image centre, so the view reaches the same distance
     upstream and downstream: to where the axis meets the frame edge."""
@@ -43,12 +43,8 @@ def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
     reach_px = min(w / 2 / abs(ux) if ux else float("inf"),
                    h / 2 / abs(uy) if uy else float("inf"))
     extent, r_mm = reach_px / belt.px_per_mm, tcfg.disk_diameter_mm / 2
+    # Gates may lie outside the view: classified disks are carried on at their speed.
     out = []
-    max_gate = extent - r_mm - gcfg.margin_mm    # the disk must be seen until it has passed
-    for g, pos in enumerate(gcfg.positions_mm, 1):
-        if pos > max_gate:
-            out.append(f"warning: gate {g} at {pos:.0f} mm is outside the view "
-                       f"(max {max_gate:.0f} mm)")
     min_line = -(extent - r_mm)                  # the disk must be seen whole before the line
     if tcfg.classify_mm < min_line:
         out.append(f"warning: classify line at {tcfg.classify_mm:.0f} mm is outside the "
@@ -94,7 +90,7 @@ class Sorter:
         self.mask = 0
         self.conflicts: list[int] = []
         self.settled = False                 # locked and recent disks agree with the lock
-        self.view_warnings: list[str] = []   # gates / classify line outside the view
+        self.view_warnings: list[str] = []   # classify line outside the view or region
         self.view_busy = False               # latest frame not searched: camera blocked
         self.belt_velocity = None            # px/s, from recent disks; predicts young tracks
 
