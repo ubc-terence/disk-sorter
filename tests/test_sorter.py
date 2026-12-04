@@ -269,7 +269,7 @@ def test_remount_to_a_new_height_relearns_the_scale(taught):
 
 
 def test_fast_belt_opens_gate_with_speed_lead(taught):
-    # At 150 mm/s the speed lead (v * (lead_s + latency_s)) dwarfs margin_mm: each gate
+    # At 150 mm/s the speed lead (v * in_s) dwarfs margin_mm: each gate
     # must first open when the disk's leading edge is that far away, not at the margin.
     gates = [60.0, 100.0]
     sorter = make_sorter(taught, gates)
@@ -280,7 +280,7 @@ def test_fast_belt_opens_gate_with_speed_lead(taught):
     log = run(sorter, disks, angle, r, speed,
               frames_until(disks, angle, r, speed, gates[-1] + 25))
     r_mm, step_mm = D_MM / 2, mm_s / FPS
-    expected = mm_s * (gc.lead_s + gc.latency_s) + gc.margin_mm
+    expected = mm_s * gc.in_s[0] + gc.margin_mm
     assert expected - gc.margin_mm > 5 * step_mm        # the lead is what's under test
     for g, (p, i) in enumerate(zip(gates, (len(LEARNERS), len(LEARNERS) + 1)), 1):
         first = next(k for k, (mask, *_) in enumerate(log) if mask & (1 << (g - 1)))
@@ -338,6 +338,18 @@ def test_view_warnings_flag_gates_and_line_outside_the_frame():
     tc.classify_mm, gc.positions_mm = -30.0, [40.0, 60.0]
     assert view_warnings(diag, (480, 640), tc, gc) == [
         "warning: gate 2 at 60 mm is outside the view (max 58 mm)"]
+
+
+def test_view_warnings_flag_a_classify_line_outside_the_searched_region():
+    cfg = Config()
+    tc, gc = cfg.tracking, cfg.gates
+    gc.positions_mm = [40.0, 62.0]
+    up = BeltFrame((640.0, 360.0), (0.0, -1.0), 2.5)       # rig: travel up, line at y 435
+    shape = (720, 1280)
+    assert view_warnings(up, shape, tc, gc, region=[315, 340, 985, 720]) == []
+    assert view_warnings(up, shape, tc, gc, region=[315, 480, 985, 720]) == [
+        "warning: classify line at -30 mm is not inside [detection] region with a disk "
+        "diameter to spare on each side: disks are not classified"]
 
 
 def test_sorter_reports_view_warnings_once_locked(taught, cfg):
@@ -508,3 +520,19 @@ def test_a_smeared_disk_with_two_circle_fits_is_sorted_once(monkeypatch, taught,
 def test_touching_disks_are_both_sorted(monkeypatch, taught):
     events = twin_run(monkeypatch, taught, [80])           # 2 radii: two real disks
     assert [e.label for e in events] == ["yellow", "yellow"]
+
+
+@pytest.mark.parametrize("mm_s", [SPEED_MM_S, 30.0])   # the lead stays in WINDOW
+def test_gates_past_the_searched_region_open_when_the_disk_arrives(taught, mm_s):
+    # The rig searches only below its gates (the servos and arms in view made every
+    # frame take ~200 ms). A disk is lost where the search ends, so the gates are timed
+    # from its position and speed when last seen: at 20 mm/s it is unseen for ~2.5 s.
+    r, angle = 25, 90
+    sorter = make_sorter(taught)
+    sorter.cfg.detection.region = [0, 0, 640, 240 + int(5 * ppm(r))]   # to s = +5 mm
+    disks = learners_then(ROUTED, r)
+    speed = ppf(r, mm_s)
+    log = run(sorter, disks, angle, r, speed,
+              frames_until(disks, angle, r, speed, GATES[-1] + 25))
+    check_routing(log, disks, routed=range(len(LEARNERS), len(disks)))
+    assert log[-1][0] == 0                    # every gate closed after the last disk

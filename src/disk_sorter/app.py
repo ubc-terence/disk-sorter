@@ -11,7 +11,7 @@ import numpy as np
 
 from .camera import open_camera
 from .classification import UNKNOWN, Classifier
-from .config import Config, gate_positions_error, write_gate_positions
+from .config import Config, save_gate_position, write_servo_angles
 from .serial_out import SerialOut
 from .sorter import Sorter
 
@@ -176,19 +176,22 @@ def set_gate(sorter: Sorter, gate: int, config_path: str) -> str:
         return f"set gate: need exactly one disk in view (found {len(disks)})"
     x, y, *_ = disks[0]
     s = round(sorter.belt.s_mm(x, y) * 2) / 2
-    pos = list(sorter.cfg.gates.positions_mm)
-    pos[gate - 1] = s
-    err = gate_positions_error(pos, sorter.cfg.tracking.classify_mm)
-    if err:
-        return f"set gate: {err}"
+    return save_gate_position(sorter.cfg, gate, s, config_path)
+
+
+def gate_command(line: str, sorter: Sorter, state: dict) -> str:
+    """"gate <n> <mm> [<in_s> <out_s>]": put gate n at mm, and set its arm times if
+    given (typed in the launcher), and save it, with the same checks as set-gate."""
+    parts = line.split()
     try:
-        write_gate_positions(config_path, pos)
-    except OSError as e:
-        return f"set gate: could not save {config_path}: {e}"
-    except ValueError as e:
-        return f"set gate: {e} (edit it by hand: positions_mm = {pos})"
-    sorter.cfg.gates.positions_mm[:] = pos
-    return f"gate {gate} set to {s} mm (saved to {config_path})"
+        if len(parts) not in (3, 5):
+            raise ValueError
+        gate, mm = int(parts[1]), float(parts[2])
+        in_s, out_s = (float(parts[3]), float(parts[4])) if len(parts) == 5 else (None, None)
+    except ValueError:
+        return f"set gate: expected 'gate <number> <mm> [<in s> <out s>]', got {line!r}"
+    return save_gate_position(sorter.cfg, gate, mm, state.get("config_path", "config.toml"),
+                              in_s, out_s)
 
 
 def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
@@ -236,6 +239,50 @@ def handle_command(ch: str, sorter: Sorter, state: dict, save) -> bool:
     elif ch == "p":
         print("\n".join(separation_lines(clf)))
     return False
+
+
+def servo_command(line: str, sorter: Sorter, state: dict) -> str:
+    """Act on a launcher servo line; returns the message to print.
+    "servo <gate> <rest> <divert> [rest|divert]" sets that gate's angles (here and on
+    the board) and, if a position is named, holds it there for a few seconds; "servo save" writes every
+    gate's angles to config_path. Bad lines change nothing."""
+    g = sorter.cfg.gates
+    parts = line.split()
+    if parts == ["servo", "save"]:
+        path = state.get("config_path", "config.toml")
+        try:
+            write_servo_angles(path, g.rest_deg, g.divert_deg)
+        except (OSError, ValueError) as e:
+            return f"servo: could not save ({e})"
+        return f"servo angles saved to {path}: rest {g.rest_deg}, divert {g.divert_deg}"
+    n = len(g.positions_mm)
+    try:
+        _, gate, rest, divert, *pose = parts
+        gate, rest, divert = int(gate), int(rest), int(divert)
+    except ValueError:
+        return f"servo: expected 'servo <gate> <rest> <divert> [rest|divert]', got {line!r}"
+    if not 1 <= gate <= n or not (0 <= rest <= 180 and 0 <= divert <= 180) \
+            or pose not in ([], ["rest"], ["divert"]):
+        return f"servo: need gate 1-{n}, angles 0-180 and rest or divert, got {line!r}"
+    g.rest_deg[gate - 1], g.divert_deg[gate - 1] = rest, divert
+    sorter.out.set_angles(gate, rest, divert)
+    board = "" if sorter.out.connected else " (no board connected)"
+    if not pose:
+        return f"servo: gate {gate} rest {rest}, divert {divert}{board}"
+    sorter.out.pose(gate, divert=pose == ["divert"])
+    return f"servo: gate {gate} rest {rest}, divert {divert}; showing {pose[0]}{board}"
+
+
+def split_commands(lines: list[str]) -> tuple[list[str], str]:
+    """Separate whole-line commands (servo ..., gate ...) from single-key ones, which are
+    joined into one string of keys. A servo line read key by key would teach, reset
+    learning and more."""
+    whole = [l for l in lines if l.split()[0] in WHOLE_LINE]
+    keys = "".join(l for l in lines if l.split()[0] not in WHOLE_LINE)
+    return whole, keys
+
+
+WHOLE_LINE = {"servo": servo_command, "gate": gate_command}
 
 
 def detach_output():
@@ -291,7 +338,8 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
     n = clf.load(ccfg.samples_file)
     print(f"loaded {n} sample(s) from {ccfg.samples_file}" if n else
           "no samples yet: teach each colour with the number keys")
-    out = SerialOut(cfg.serial.port if use_serial else "", cfg.serial.baud, cfg.gates.heartbeat_s)
+    out = SerialOut(cfg.serial.port if use_serial else "", cfg.serial.baud, cfg.gates.heartbeat_s,
+                    cfg.gates.rest_deg, cfg.gates.divert_deg)
     sorter = Sorter(cfg, clf, out)
     cap = open_camera(cfg.camera)
     seen_conflicts: list[int] = []
@@ -351,9 +399,13 @@ def run(cfg: Config, calibrate=False, use_serial=True, stdin_commands=False,
 
             key = cv2.waitKey(1) & 0xFF
             marks.append(("window", clock()))
-            keys = chr(key) if key != 0xFF else ""
+            lines = []
             while commands is not None and not commands.empty():
-                keys += commands.get_nowait()
+                lines.append(commands.get_nowait())
+            whole, typed = split_commands(lines)
+            for line in whole:
+                print(WHOLE_LINE[line.split()[0]](line, sorter, state))
+            keys = (chr(key) if key != 0xFF else "") + typed
             if any(handle_command(ch, sorter, state, save) for ch in keys):
                 break
             marks.append(("commands", clock()))

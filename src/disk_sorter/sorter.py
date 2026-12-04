@@ -32,8 +32,9 @@ TWIN_RADII = 1.85
 
 
 def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
-                  gcfg: GatesConfig) -> list[str]:
-    """Warnings for gates (with their hold) or a classify line the camera can't see.
+                  gcfg: GatesConfig, region=None) -> list[str]:
+    """Warnings for gates (with their hold) or a classify line the camera can't see, and
+    for a classify line outside the searched region ([x0, y0, x1, y1]).
 
     The belt axis runs through the image centre, so the view reaches the same distance
     upstream and downstream: to where the axis meets the frame edge."""
@@ -43,7 +44,7 @@ def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
                    h / 2 / abs(uy) if uy else float("inf"))
     extent, r_mm = reach_px / belt.px_per_mm, tcfg.disk_diameter_mm / 2
     out = []
-    max_gate = extent - r_mm - gcfg.hold_mm      # the disk must be seen until it has passed
+    max_gate = extent - r_mm - gcfg.margin_mm    # the disk must be seen until it has passed
     for g, pos in enumerate(gcfg.positions_mm, 1):
         if pos > max_gate:
             out.append(f"warning: gate {g} at {pos:.0f} mm is outside the view "
@@ -52,6 +53,15 @@ def view_warnings(belt: BeltFrame, shape, tcfg: TrackingConfig,
     if tcfg.classify_mm < min_line:
         out.append(f"warning: classify line at {tcfg.classify_mm:.0f} mm is outside the "
                    f"view (min {min_line:.0f} mm)")
+    elif region:
+        # A disk is found whole a diameter before the line and still seen past it.
+        x0, y0, x1, y1 = region
+        d = tcfg.disk_diameter_mm
+        ends = [belt.point(tcfg.classify_mm + k * d) for k in (-1, 1)]
+        if not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in ends):
+            out.append(f"warning: classify line at {tcfg.classify_mm:.0f} mm is not inside "
+                       "[detection] region with a disk diameter to spare on each side: "
+                       "disks are not classified")
     return out
 
 
@@ -62,6 +72,12 @@ class SortEvent:
     distance: float
     gate: int | None
     taught: bool
+
+
+# A classified disk that goes unseen (the search ends before the gates) is kept until it
+# should have passed the last gate, if it moves at least this fast; plus a little spare.
+COAST_MIN_MM_S = 5.0
+COAST_SPARE_S = 0.2
 
 
 class Sorter:
@@ -155,6 +171,20 @@ class Sorter:
                 return other
         return None
 
+    def _mark_left_search(self, shape, belt: BeltFrame, t):
+        """Flag tracks lost while leaving the searched area (the region, or the frame):
+        one diameter on along the belt is outside it. All disks are lost at that edge, so
+        the next one to reach it must start its own track, not take this one over."""
+        h, w = shape[:2]
+        x0, y0, x1, y1 = self.cfg.detection.region or (0, 0, w, h)
+        for tr in self.tracker.tracks:
+            if tr.left_search or tr.last_seen >= t:
+                continue
+            x = tr.pos[0] + belt.u[0] * 2 * tr.radius
+            y = tr.pos[1] + belt.u[1] * 2 * tr.radius
+            if not (x0 <= x < min(x1, w) and y0 <= y < min(y1, h)):
+                tr.left_search = True
+
     def gate_of(self, label: str | None) -> int | None:
         return self.cfg.gates.routes.get(label) if label else None
 
@@ -206,10 +236,13 @@ class Sorter:
                 cal.add(tr.radius, tr.displacement)
                 tr.contributed = True
         self.belt = belt = cal.frame(frame.shape)
+        if belt is not None:
+            self._mark_left_search(frame.shape, belt, t)
         # Unsettled: recent disks disagree with the lock (a remount), so positions in mm
         # are wrong. Disks crossing the line now go unrouted to the end bin.
         self.settled = settled = cal.settled
-        self.view_warnings = view_warnings(belt, frame.shape, tc, gc) if belt else []
+        self.view_warnings = (view_warnings(belt, frame.shape, tc, gc,
+                                            self.cfg.detection.region) if belt else [])
 
         events = []
         if belt is not None:
@@ -223,16 +256,26 @@ class Sorter:
                     elif (settled and tr.seen_locked and self.in_band(tr)
                             and belt.s_mm(*tr.first[1:]) < tc.classify_mm):
                         events.append(self._classify(tr))
-                if s - r_mm > gc.positions_mm[-1] + gc.hold_mm:
-                    tr.done = True
             disks = []
             for tr in self.tracker.tracks:
-                if (not tr.classified or tr.done or t - tr.last_seen > tc.max_missed_s
-                        or not self.in_band(tr)):
+                if not tr.classified or tr.done or not self.in_band(tr):
                     continue
                 v_mm_s = self.lead_speed_mm_s(tr, belt) or 0.0
-                disks.append(DiskState(belt.s_mm(*tr.pos), v_mm_s, r_mm,
-                                       self.gate_of(tr.label)))
+                v = max(v_mm_s, 0.0)
+                # Unseen since last_seen (the search ends before the gates, or blur):
+                # carried on at its own speed, the belt being steady.
+                s_seen = belt.s_mm(*tr.pos)
+                s = s_seen + v * (t - tr.last_seen)
+                # Its centre once every gate has closed behind it.
+                passed_mm = max(p + v * o for p, o in zip(gc.positions_mm, gc.out_s)) \
+                    + gc.margin_mm + r_mm
+                if s > passed_mm:
+                    tr.done = True
+                    continue
+                if v_mm_s > COAST_MIN_MM_S:
+                    tr.keep_until = (tr.last_seen + (passed_mm - s_seen) / v_mm_s
+                                     + COAST_SPARE_S)
+                disks.append(DiskState(s, v_mm_s, r_mm, self.gate_of(tr.label)))
             self.mask, self.conflicts = gate_mask(disks, gc) if settled else (0, [])
         else:
             self.mask, self.conflicts = 0, []

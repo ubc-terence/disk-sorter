@@ -10,11 +10,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_repo_config_matches_defaults():
     # config.toml documents every default; keep the two in step.
-    # These are tuned to this rig's belt and view, so they alone may differ.
+    # These are tuned to this rig's belt, view, gates and board (set-gate and Save angles
+    # write some of them), so they alone may differ.
     cfg = load_config(ROOT / "config.toml")
-    d = Config().detection
+    d, g = Config().detection, Config().gates
     cfg.detection.region, cfg.detection.param1, cfg.detection.param2 = [], d.param1, d.param2
     cfg.detection.channel = d.channel
+    cfg.gates.positions_mm, cfg.gates.rest_deg = g.positions_mm, g.rest_deg
+    cfg.gates.divert_deg, cfg.serial.port = g.divert_deg, ""
+    cfg.gates.in_s, cfg.gates.out_s = g.in_s, g.out_s
     assert cfg == Config()
 
 
