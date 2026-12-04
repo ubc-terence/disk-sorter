@@ -7,7 +7,7 @@ A Mac runs the vision and decides when each gate opens. An ESP32-C3 Super Mini d
  belt direction ──────────────────────────────────────────────▶
  ┌──────────────────────────────────────────────┐
  │  ○   ○    ○ ─ classify line ─ gate 1 ─ gate 2 │ ──▶ end bin
- └──────────────────────────────────────────────┘     (blue + unknown)
+ └──────────────────────────────────────────────┘     (purple + unknown)
    camera view: it covers the classify line and BOTH gates
 ```
 
@@ -80,7 +80,7 @@ The firmware has no timing to tune. `firmware/include/config.h` holds only:
 
 Gate positions and timing live on the host, in `config.toml` → `[gates]`.
 
-The default routing is yellow → gate 1, purple → gate 2, and blue → end bin. **Unknown disks also go to the end bin**, because 2 gates plus a pass-through gives only 3 bins. To keep the unknowns separate you'd need a third gate, or you can re-run the end bin. Change the routing in `config.toml` → `[gates] routes`.
+The default routing is yellow → gate 1, blue → gate 2, and purple → end bin. **Unknown disks also go to the end bin**, because 2 gates plus a pass-through gives only 3 bins. To keep the unknowns separate you'd need a third gate, or you can re-run the end bin. Change the routing in `config.toml` → `[gates] routes`.
 
 ```sh
 cd firmware

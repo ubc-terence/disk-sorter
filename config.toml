@@ -82,7 +82,7 @@ positions_mm = [110.0, 180.0]
 # launcher's Servos panel, then Save angles.
 rest_deg = [40, 0]
 divert_deg = [0, 40]
-routes = { yellow = 1, purple = 2 }    # colour -> gate number; unlisted colours pass through
+routes = { yellow = 1, blue = 2 }    # colour -> gate number; unlisted colours pass through
 # Arm timing per gate, seconds (launcher: Gates panel). in_s: the arm is told to swing in
 # this long before the disk's front edge reaches the pivot; it must cover the servo's
 # swing (~0.1 s) and the host's frame delay. If disks hit the arm, raise it. out_s: the

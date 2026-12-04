@@ -49,7 +49,7 @@ def taught():
 
 def make_sorter(clf, gates=GATES):
     cfg = Config()
-    cfg.gates.positions_mm = list(gates)
+    cfg.gates.positions_mm, cfg.gates.routes = list(gates), dict(ROUTES)
     fresh = Classifier(CLASSES, unknown_threshold=20)
     for lab, label in zip(clf.labs, clf.labels):
         fresh.teach([lab], label)

@@ -63,7 +63,7 @@ class TrackingConfig:
 @dataclass
 class GatesConfig:
     positions_mm: list[float] = field(default_factory=lambda: [40.0, 90.0])
-    routes: dict[str, int] = field(default_factory=lambda: {"yellow": 1, "purple": 2})
+    routes: dict[str, int] = field(default_factory=lambda: {"yellow": 1, "blue": 2})
     # Per gate, seconds: the arm is told to swing in in_s before the disk's front edge
     # reaches the pivot (allow for the servo's travel and the host's frame delay), and
     # back out out_s after its back edge has passed. margin_mm is a fixed extra gap on
